@@ -47,7 +47,7 @@ below 3.60 V. Runtime settings are configured over the USB serial console
 
 **Phase 2 (implemented in firmware v2.1 / design — hardware not yet tested):**
 - Push-button cancellation during the 15 s confirmation window (GPIO4, active LOW, 50 ms debounce)
-- Voice cancellation during the confirmation window using an **Ai-Thinker VC-02-Kit** offline voice module over UART1 (VC-02 TX1 → ESP32 GPIO32; GPIO33 TX optional; 115200 8N1, 3.3 V logic; 5 V supply >500 mA). The listing's `CN` kit needs English/custom firmware flashed for English keywords; cancel frame `5A 01 00 00 5B`
+- Voice cancellation during the confirmation window using an **Ai-Thinker VC-02-Kit** offline voice module over UART1 (VC-02 TX1 → ESP32 GPIO32; GPIO33 TX optional; 115200 8N1, 3.3 V logic; 5 V supply >500 mA). The listing's `CN` kit needs English/custom firmware flashed for English keywords; cancel frame `5A 01 00 00 5B`. Kit includes microphone and 8 Ω 2 W speaker (plug-and-play); microphone required, speaker only for spoken prompts
 - Battery voltage monitoring (100 kΩ / 100 kΩ divider on switched rail → GPIO34 ADC1_CH6, 100 nF filter)
 - Runtime configuration over USB serial console with NVS persistence (`SETPHONE`, `CLEARPHONE`, `SETTHRESH`, `STATUS`, `HELP`)
 - Voice module is optional/fail-safe: UART has no presence probe; if the VC-02 is absent, off, or sends no frames, the push button still cancels. Stale voice frames are flushed when the window opens; inputs are ignored after 15 s

@@ -68,7 +68,7 @@ flowchart TD
 | E11 | Switch function | Open = off, Closed = on | ☐ |
 | E12 | Battery divider midpoint (GPIO34 to GND at 4.2 V pack max) | ≤ 2.1 V; R1 ≈ R2 ≈ 100 kΩ | ☐ |
 | E13 | Cancel button GPIO4 level | Idle ≈ 3.3 V (internal pull-up); pressed ≈ 0 V | ☐ |
-| E14 | VC-02-Kit VCC (pin 1 or 10) to GND | 4.5–5.3 V from boosted 5 V rail (not ESP32 3.3 V pin); 100 nF fitted at VCC–GND; supply capable of >500 mA | ☐ |
+| E14 | VC-02-Kit VCC (pin 1 or 10) to GND | 4.5–5.3 V from boosted 5 V rail (not ESP32 3.3 V pin); 100 nF fitted at VCC–GND; supply capable of >500 mA; DC-DC ripple ≤50 mV under load (oscilloscope if available) | ☐ |
 | E15 | VC-02 UART levels/GND | TX1 (pin 12) idle ≈3.3 V; ESP32 GND ↔ VC-02 GND continuity <0.1 Ω; SDA_5V/SCL_5V (pins 19/18) NOT connected to ESP32 | ☐ |
 
 ---

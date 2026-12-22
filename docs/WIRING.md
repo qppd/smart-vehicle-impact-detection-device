@@ -467,7 +467,7 @@ flowchart TD
 - Strain relief: Cable ties or clamps at entry points
 - Serviceability: Leave slack for battery removal
 - Heat: Keep boost converter and TP4056 away from enclosed batteries
-- See `SETUP.md` Section 13 for enclosure layout
+- See `SETUP.md` §1.15 (enclosure layout) for enclosure layout
 - Phase 2 panel wiring: route SW2 to GPIO4/GND with a 2-wire lead through the
   front-panel hole; keep the VC-02 microphone and UART leads short and away from
   antenna cables and the boost converter switching node. Mount the VC-02

@@ -1246,7 +1246,7 @@ void beepPattern(int pattern) {
   Supply must deliver >500 mA; verify boost-converter margin and vehicle battery
   drain. Battery life/current draw is still **NOT MEASURED**.
 - The ESP32 ADC is not a precision instrument; battery voltage readings are
-  approximate and must be checked against a multimeter (TESTING.md §9.8 P5).
+  approximate and must be checked against a multimeter (TESTING.md §9.4c P5).
 - No deep sleep or low-battery shutdown is implemented; below ~3.6 V the boost
   converter/SIM808 operating floor is reached and behavior is unverified (F10).
 

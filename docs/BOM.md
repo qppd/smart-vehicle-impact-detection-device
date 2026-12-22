@@ -260,7 +260,7 @@ a link is dead.
 - **ESP32 pin:** GPIO34 = ADC1_CH6, **input-only**, 12-bit, 11 dB attenuation
 - **Draw:** ~21 µA at 4.2 V; taps after SW1 so it is zero when powered off
 - **Accuracy:** ESP32 ADC is approximate; verify against a multimeter and record
-  the measured error (TESTING.md §9.8 P5). Adjust `BATTERY_DIVIDER_RATIO` if
+  the measured error (TESTING.md §9.4c P5). Adjust `BATTERY_DIVIDER_RATIO` if
   precision 1% resistors are not used.
 
 ---

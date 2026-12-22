@@ -300,7 +300,7 @@ flowchart TD
 | Impact detection | Shake sensor, see data on serial? |
 | Countdown | 15s timer counts down correctly? |
 | Push button | GPIO4 idles ≈3.3 V, pressed ≈0 V; press during countdown cancels |
-| VC-02 voice module | Boot log `[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)` (no presence probe); VCC 4.5–5.3 V at pin 1/10; EN/custom firmware; 3.3 V USB-TTL on TX1 shows `5A 01 00 00 5B` after wake word + keyword; key word cancels |
+| VC-02 voice module | Boot log `[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)` (no presence probe); VCC 4.5–5.3 V at pin 1/10; EN/custom firmware; 3.3 V USB-TTL on TX1 shows `5A 01 00 00 5B` after wake word + keyword; keyword cancels |
 | Battery monitor | GPIO34 ≈ pack/2 (≤2.1 V); boot/`STATUS` reading compares with multimeter |
 | Serial config | `SETPHONE`/`SETTHRESH` accepted, masked in `STATUS`, persist across reboot |
 | Reset | Power cycle returns to monitoring? |

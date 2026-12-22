@@ -847,7 +847,7 @@ Show the physical prototype:
    - ESP32 38-pin Development Board with Terminal Block
    - MPU6050 breakout
    - SIM808 module
-   - Ai-Thinker VC-02-Kit offline voice module (UART1 GPIO32/33) + microphone
+   - Ai-Thinker VC-02-Kit offline voice module (UART1 GPIO32/33) + kit microphone/speaker (plug-and-play)
    - Battery divider (2× 100 kΩ + 100 nF)
    - Boost converter
    - TP4056 charger
@@ -884,7 +884,7 @@ Prepare/show calibration data (record actual values — do not pre-fill):
 | "What if GPS fails?" | Sends SMS with "GPS unavailable (no fix)" after the 30 s timeout |
 | "How accurate is impact detection?" | Threshold-based impact detection (\|√(x²+y²+z²)−1g\| > 2.5 g default + 3-sample persistence); accuracy is **NOT YET VALIDATED** — it must be calibrated per vehicle (TESTING.md §9.5) |
 | "Can it detect rollover?" | Not in Phase 2; gyroscope data available for future work |
-| "Battery life?" | **NOT MEASURED** — depends on usage; estimate must be obtained from test T11 |
+| "Battery life?" | **NOT MEASURED** — depends on usage; total pack current and battery life are still **NOT TESTED** (see VALIDATION-REPORT.md) |
 | "Why SMS not internet?" | Reliable in areas without data coverage; works on basic GSM |
 | "How is the phone number configured?" | `SETPHONE +63XXXXXXXXXX` over USB serial, saved in ESP32 NVS (or compiled `EMS_PHONE_NUMBER` default); masked in logs |
 | "How do you charge it in a vehicle?" | **HBK Travel car charger, `C103 TYPE-C` variant (BOM item 20)** → vehicle 12/24V accessory socket → USB-C → TP4056 input; main switch must be ON while charging (B+ sits after the switch) |
@@ -962,7 +962,7 @@ in TESTING.md before it is presented as working.
 | P10 | No short circuits (power rails) | ☐ | |
 | P11 | Battery divider midpoint at GPIO34 (≤ 2.1 V at 4.2 V pack) | ☐ | _____ V |
 | P12 | GPIO34 reading matches pack/2 (power off: R1≈R2≈100 kΩ) | ☐ | R1=_____ Ω R2=_____ Ω |
-| P13 | VC-02-Kit VCC at 5 V rail under load (4.5–5.3 V); 100 nF at VCC–GND | ☐ | _____ V |
+| P13 | VC-02-Kit VCC at 5 V rail under load (4.5–5.3 V); 100 nF at VCC–GND; ripple ≤50 mV if measurable | ☐ | _____ V |
 
 #### 19.3 Wiring Checklist
 
@@ -1071,8 +1071,8 @@ date for each; never mark a box PASS without a real observation.
 | T8: Speed bump no trigger | ☐ ☐ | 3+ tests |
 | T9: Pothole no trigger | ☐ ☐ | 3+ tests |
 | T10: Power cycle reset | ☐ ☐ | |
-| T11: Battery life estimate | ☐ ☐ | _____ hours |
-| T12: Enclosure IP65 (spray test) | ☐ ☐ | Optional |
+| T11: Repeated impacts (only one SMS) | ☐ ☐ | |
+| T12: False positive driving (0-1 triggers / 10 km) | ☐ ☐ | Optional IP65 spray check if needed |
 | P1: Push-button cancel during window | ☐ ☐ | No SMS; green LED ON |
 | P2: Button debounce / bounce rejection | ☐ ☐ | Contact bounce does not cancel |
 | P3: VC-02 voice cancel during window (wake word + cancel keyword) | ☐ ☐ | No SMS; green LED ON; `Cancelled by voice command` |
