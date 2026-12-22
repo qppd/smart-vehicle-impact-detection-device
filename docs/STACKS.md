@@ -5,13 +5,18 @@
 
 ### 7.1 Firmware Overview
 
-Complete ESP32 firmware for Phase 1 (impact detection → countdown → GPS → SMS). Written as a **single file** (see FIRMWARE.md §8.1) with logically separated sections so it can be split into modules later; Phase 2 extensibility is preserved.
+Complete ESP32 firmware **v2.0 — Phase 2** (impact detection → countdown with
+push-button/voice cancellation → GPS → SMS, plus battery monitoring and runtime
+serial configuration). Written as a **single file** (see FIRMWARE.md §8.1) with
+logically separated sections so it can be split into modules later. The exact
+code compiles cleanly with PlatformIO (see `VALIDATION-REPORT.md`); hardware
+tests remain NOT TESTED.
 
 ---
 
 ### 7.2 Firmware Architecture
 
-> **Logical structure only** — the Phase 1 deliverable is one `.ino`/`.cpp` file
+> **Logical structure only** — the firmware deliverable is one `.ino`/`.cpp` file
 > (FIRMWARE.md §8.1). The diagram shows how the code is organized inside it.
 
 ```mermaid
@@ -22,6 +27,9 @@ graph TB
     IMPACT["impact_detector"]
     COMM["communication code<br/>SIM808"]
     PERIPH["peripherals<br/>LEDs + Buzzer"]
+    CANCEL["Phase 2 inputs<br/>button + voice module"]
+    BAT["Phase 2 battery monitor<br/>GPIO34 ADC"]
+    CFG["Phase 2 config<br/>USB serial + NVS"]
     CONFIG["configuration<br/>(#define block)"]
 
     MAIN --> SM
@@ -29,11 +37,16 @@ graph TB
     MAIN --> IMPACT
     MAIN --> COMM
     MAIN --> PERIPH
+    MAIN --> CANCEL
+    MAIN --> BAT
+    MAIN --> CFG
+    SM --> CANCEL
     SM --> CONFIG
     SENSOR --> CONFIG
     IMPACT --> CONFIG
     COMM --> CONFIG
     PERIPH --> CONFIG
+    CFG --> CONFIG
 ```
 
 ---
@@ -52,11 +65,11 @@ stateDiagram-v2
     MONITORING --> IMPACT_DETECTED : impact detected
     IMPACT_DETECTED --> CONFIRMATION_WINDOW : start countdown
 
+    CONFIRMATION_WINDOW --> MONITORING : cancelled (button or voice)
     CONFIRMATION_WINDOW --> GPS_ACQUISITION : timeout 15s
-    CONFIRMATION_WINDOW --> MONITORING : cancelled Phase 2
 
     GPS_ACQUISITION --> SMS_SENDING : fix acquired or timeout
-    SMS_SENDING --> EMERGENCY : SMS sent
+    SMS_SENDING --> EMERGENCY : SMS sent / retries exhausted / no valid number
     EMERGENCY --> MONITORING : reset power cycle
     ERROR --> BOOT : reset
 ```
@@ -71,30 +84,39 @@ graph TB
     I2C["Wire.h 400kHz"]
     UART["HardwareSerial UART2<br/>115200 bps"]
     GPIO["digitalWrite/read"]
+    ADC["analogReadMilliVolts<br/>ADC1_CH6 GPIO34"]
     TIMING["millis()<br/>Non-blocking"]
     POWER["Boost 3.7V→5V<br/>TP4056"]
     SMS["AT Commands<br/>Text mode"]
     GPS["AT+CGNSINF<br/>NMEA"]
+    NVS["Preferences<br/>ESP32 NVS"]
+    CONSOLE["USB Serial Console<br/>115200 bps"]
 
     MCU --> I2C
     MCU --> UART
     MCU --> GPIO
+    MCU --> ADC
     MCU --> TIMING
     MCU --> POWER
     MCU --> SMS
     MCU --> GPS
+    MCU --> NVS
+    MCU --> CONSOLE
 ```
 
 | Layer | Technology | Notes |
 |-------|-----------|-------|
 | MCU | ESP32 38-pin Development Board with Terminal Block (Xtensa dual-core, 240 MHz) | FPU available |
-| I²C | Wire.h (400 kHz) | MPU6050 on GPIO21/22 |
+| I²C | Wire.h (400 kHz) | MPU6050 0x68 + voice module 0x30 on GPIO21/22 |
 | UART | HardwareSerial (UART2, GPIO16/17) | SIM808 at 115200 bps |
-| GPIO | digitalWrite/read | LEDs, buzzer |
+| GPIO | digitalWrite/read | LEDs, buzzer, cancel button (GPIO4) |
+| ADC | analogReadMilliVolts | Battery divider on GPIO34 (ADC1_CH6) |
 | Timing | millis() | Non-blocking |
 | Power | Boost 3.7V→5.0V, TP4056 charger | See SYSTEM-ARCHITECTURE |
 | SMS | SIM808 AT commands (text mode) | AT+CMGF=1, AT+CMGS |
 | GPS | SIM808 AT+CGNSINF | NMEA or parsed response |
+| NVS | Preferences (`vidcfg`) | Persists `phone` and `thresh` |
+| Console | USB Serial (UART0) | `HELP`, `STATUS`, `SETPHONE`, `CLEARPHONE`, `SETTHRESH` |
 
 ---
 
@@ -110,6 +132,19 @@ graph TB
 #define PIN_RED_LED           19
 #define PIN_BUZZER            25
 
+// Phase 2 — push button, voice module, battery monitor
+#define PIN_CANCEL_BUTTON     4     // momentary push button to GND (internal pull-up)
+#define BUTTON_DEBOUNCE_MS    50
+#define VOICE_I2C_ADDR        0x30  // 7-bit I2C address of voice recognition module
+#define VOICE_REG_RESULT      0x00  // register returning recognized command ID
+#define VOICE_CMD_CANCEL      0x01  // command ID configured for cancel keyword
+#define VOICE_POLL_MS         100
+#define PIN_BATTERY_ADC       34    // ADC1_CH6, input-only
+#define BATTERY_DIVIDER_RATIO 2.0f  // 100k/100k divider
+#define BATTERY_WARN_MV       3600  // recharge threshold (XL6009 min input ~3.6 V)
+#define BATTERY_SAMPLE_MS     1000
+#define BATTERY_WARN_INTERVAL_MS 60000
+
 // MPU6050 Settings
 #define MPU6050_ADDR          0x68
 #define MPU6050_ACCEL_FS      3    // ±16g
@@ -117,9 +152,11 @@ graph TB
 #define MPU6050_SAMPLE_MS     10   // 100 Hz
 
 // Impact Detection
-#define IMPACT_THRESHOLD_G    2.5      // Dynamic g (tune via calibration)
-#define IMPACT_PERSISTENCE    3        // Consecutive samples
-#define IMPACT_COOLDOWN_MS    3000     // ms
+#define IMPACT_THRESHOLD_G      2.5f   // Default; override with SETTHRESH (NVS)
+#define IMPACT_THRESHOLD_MIN_G  0.5f
+#define IMPACT_THRESHOLD_MAX_G  12.0f
+#define IMPACT_PERSISTENCE      3      // Consecutive samples
+#define IMPACT_COOLDOWN_MS      3000   // ms
 
 // System Timing
 #define CONFIRMATION_WINDOW_MS  15000  // 15 seconds
@@ -128,7 +165,7 @@ graph TB
 #define SMS_RETRY_COUNT         3
 
 // Emergency SMS
-#define EMS_PHONE_NUMBER      "+63XXXXXXXXXX"  // <-- USER MUST CONFIGURE!
+#define EMS_PHONE_NUMBER      ""       // Optional compiled-in default; use SETPHONE
 #define SMS_MAX_LENGTH        160
 
 // LED/Buzzer
@@ -159,7 +196,7 @@ bool detectImpact() {
   // dynamicMagnitude = |√(x²+y²+z²) − 1 g|, computed in readMPU6050()
   float dynamicMag = accelData.dynamicMagnitude;
   
-  if (dynamicMag > IMPACT_THRESHOLD_G) {
+  if (dynamicMag > impactThresholdG) {   // runtime threshold (NVS, default 2.5 g)
     impactConsecutiveCount++;
     if (impactConsecutiveCount >= IMPACT_PERSISTENCE) {
       lastImpactTime = millis();
@@ -203,7 +240,7 @@ OK
 See full guide in original documentation set:
 - Accelerometer fundamentals (±2g/±4g/±8g/±16g)
 - Gravity component removal
-- Dynamic magnitude: √(x² + y² + z²) - 1g
+- Dynamic magnitude: |√(x² + y² + z²) − 1g|
 - Threshold with persistence check (3 samples)
 - Cooldown period (3s)
 - Calibration procedure (scenario table in TESTING.md §9.5)
@@ -242,11 +279,15 @@ this build**) — the GPS is powered at boot so fixes are normally warm by alert
 - SIM registered (AT+CPIN? = READY)
 - Network registered (AT+CREG? = 0,1 or 0,5)
 - Signal strength (AT+CSQ) > 10
+- Valid EMS number configured (`SETPHONE +63...` saved in NVS, or compiled-in
+  `EMS_PHONE_NUMBER`); if not, firmware logs and skips SMS but still enters EMERGENCY
 
 **Configuration:**
 - Text mode: AT+CMGF=1
 - GSM charset: AT+CSCS="GSM"
-- Recipient configurable via EMS_PHONE_NUMBER
+- Recipient configurable via serial console `SETPHONE` (stored in NVS) or
+  `EMS_PHONE_NUMBER` default; **not hard-coded in public docs**
+- Phone printed masked in logs/status (`+63******1234`)
 
 **Message Format:**
 ```
@@ -301,29 +342,98 @@ graph LR
 - Sensor read every 10ms (100 Hz) with hardware DLPF (≈92 Hz) filtering
 - SIM808 sub-states with 2 s GPS polling interval
 - Countdown logged once per second (`[CONFIRM] n s remaining`)
+- Phase 2: button polled every loop with 50 ms debounce; voice module polled
+  every 100 ms during the confirmation window; battery sampled every 1 s
+  (8-sample average); serial console polled every loop
 
 ---
 
-### 7.13 Phase 2 Software Extension Points
+### 7.13 Phase 2 Modules (Implemented in v2.0)
 
 ```mermaid
 graph TB
     PHASE1["Phase 1 Core"]
-    BTN["Push Button<br/>GPIO4"]
-    VOICE["Voice Module<br/>I²C 0x30"]
-    ADC["Battery Monitor<br/>ADC GPIO34"]
+    BTN["Push Button<br/>GPIO4 — 50 ms debounce"]
+    VOICE["Voice Module<br/>I²C 0x30 — 100 ms poll"]
+    ADC["Battery Monitor<br/>ADC GPIO34 — 1 s"]
+    CFG["Runtime Config<br/>USB serial + NVS"]
 
     PHASE1 --> BTN
     PHASE1 --> VOICE
     PHASE1 --> ADC
+    PHASE1 --> CFG
 ```
 
-| Feature | GPIO | Interface | Integration Point |
-|---------|------|-----------|-------------------|
-| Push button | GPIO4 | Input (internal pull-up) | CONFIRMATION_WINDOW handler |
-| Voice module | I²C (addr 0x30) | I²C command read | CONFIRMATION_WINDOW handler |
-| Battery monitor | ADC (GPIO34) | Voltage divider | State entry/loop |
-| SMS config | UART (existing) | AT command parser | SMS module |
+| Feature | GPIO / Bus | Interface | Integration Point | Status |
+|---------|------------|-----------|-------------------|--------|
+| Push button | GPIO4 | Input (internal pull-up, active LOW, 50 ms debounce) | CONFIRMATION_WINDOW handler → `cancelAlert()` | Implemented (firmware/design) |
+| Voice module | I²C (addr 0x30) | I²C result-register read every 100 ms | CONFIRMATION_WINDOW handler → `cancelAlert()` | Implemented (generic adapter — verify module protocol) |
+| Battery monitor | ADC (GPIO34/ADC1_CH6) | 100k/100k divider + 100 nF, 12-bit 11 dB, 1 s sample | `initBatteryMonitor()` / `updateBatteryMonitor()` | Implemented (firmware/design) |
+| Runtime config | USB Serial + NVS | Line-based console commands | `pollSerialConsole()` / `loadConfig()` | Implemented (firmware/design) |
+
+#### Push-button cancellation (code excerpt)
+```cpp
+bool buttonPressedEvent() {
+  static bool lastRaw = false;      // true = pressed (LOW)
+  static bool stable = false;
+  static unsigned long lastChange = 0;
+
+  bool raw = (digitalRead(PIN_CANCEL_BUTTON) == LOW);
+  unsigned long now = millis();
+
+  if (raw != lastRaw) { lastRaw = raw; lastChange = now; }
+  if (now - lastChange >= BUTTON_DEBOUNCE_MS && raw != stable) {
+    stable = raw;
+    if (stable) return true;        // one event per press
+  }
+  return false;
+}
+```
+
+#### Voice module adapter (code excerpt)
+```cpp
+bool probeVoiceModule() {
+  Wire.beginTransmission(VOICE_I2C_ADDR);
+  return (Wire.endTransmission() == 0);
+}
+
+uint8_t readVoiceCommand() {
+  Wire.beginTransmission(VOICE_I2C_ADDR);
+  Wire.write(VOICE_REG_RESULT);
+  if (Wire.endTransmission(false) != 0) return 0;
+  if (Wire.requestFrom((uint8_t)VOICE_I2C_ADDR, (uint8_t)1) != 1) return 0;
+  if (!Wire.available()) return 0;
+  return (uint8_t)Wire.read();
+}
+```
+Probed once at boot; absent module logs a warning and disables only voice
+cancellation. During the confirmation window it is polled every 100 ms; a read
+equal to `VOICE_CMD_CANCEL` cancels.
+
+#### Battery monitor (code excerpt)
+```cpp
+void sampleBatteryVoltage() {
+  uint32_t sumMv = 0;
+  for (int i = 0; i < 8; i++) {
+    sumMv += analogReadMilliVolts(PIN_BATTERY_ADC);
+  }
+  batteryVoltage = ((float)sumMv / 8.0f) * BATTERY_DIVIDER_RATIO / 1000.0f;
+}
+```
+Low-battery log below `BATTERY_WARN_MV` (3600 mV), at most once per 60 s.
+Initial voltage is logged at boot (`[BAT] Pack voltage: x.xx V`).
+
+#### Runtime serial console (code excerpt)
+```
+HELP
+STATUS
+SETPHONE +63XXXXXXXXXX
+CLEARPHONE
+SETTHRESH 2.5
+```
+Phone validation: leading `+`, 8–15 digits (length 9–16). Threshold validation:
+0.5–12.0 g. Values persist in NVS namespace `vidcfg` (`phone`, `thresh`) using
+`Preferences`. Phone is masked in all serial output.
 
 ---
 
@@ -334,6 +444,7 @@ graph TB
 2. Select "ESP32 Dev Module"
 3. Set upload speed 921600
 4. Compile and upload
+5. No third-party libraries required (Wire and Preferences are core libraries)
 
 **PlatformIO:**
 ```ini
@@ -345,9 +456,11 @@ monitor_speed = 115200
 ```
 
 **Before upload:**
-- Set `EMS_PHONE_NUMBER` in config.h
+- Set `EMS_PHONE_NUMBER` default in config.h if desired, or configure at runtime
+  with `SETPHONE +63XXXXXXXXXX` (recommended; saved in NVS)
 - Verify GPIO assignments match your board
-- Install MPU6050 library (or use raw Wire.h)
+- Verify voice module address/register map matches `VOICE_*` defines
+- Set serial monitor line ending to Newline to send console commands
 
 ---
 
@@ -358,11 +471,17 @@ monitor_speed = 115200
 | MPU6050 WHO_AM_I ≠ 0x68 | I²C wiring, pull-ups, address |
 | SIM808 AT no response | UART baud, VMCU level, power |
 | GPS no fix | Antenna, sky view, CGNSPWR=1 |
-| SMS not sent | Network, SIM balance, CMGF=1 |
-| Impact not detected | Threshold too high, recalibrate |
-| False positives | Threshold too low, increase persistence |
+| SMS not sent | Network, SIM balance, CMGF=1, valid number via `SETPHONE` |
+| Impact not detected | Threshold too high, recalibrate, check `[CFG] Impact threshold` |
+| False positives | Threshold too low, increase persistence or `SETTHRESH` higher |
 | System hangs | Blocking delay, WDT reset |
 | Buzzer silent | Active vs passive, wiring |
+| Button does not cancel | GPIO4 wiring to GND, active LOW, press ≥ 50 ms, check serial `[CONFIRMATION]` log |
+| Voice never cancels | Boot log `[BOOT] Voice module ...`; address 0x30, power, shared I²C bus, register/keyword ID |
+| Voice module missing at boot | Expected fail-safe: warning logged, button still works; check wiring then reset |
+| Battery voltage reads 0/wrong | Divider tap after SW1, GPIO34, R1/R2 100 kΩ, 100 nF, switch ON, compare with multimeter |
+| Serial commands ignored | 115200 baud, Newline line ending, command spelling (`HELP`) |
+| Saved config not persisting | NVS/flash error in `[CFG]` log, flash erase disabled, NVS partition present |
 
 ---
 
@@ -371,6 +490,7 @@ monitor_speed = 115200
 - Clear state machine with 9 states
 - Modular architecture (sensor, communication, peripheral modules)
 - millis()-based state timing (blocking waits remain in AT/beep helpers)
-- Configurable parameters in config.h
+- Configurable parameters in config.h plus NVS runtime settings
 - Boot-time fault detection → ERROR state; runtime SMS failures are logged
-- Phase 2 extension points documented
+- Phase 2 modules implemented: push button, voice cancellation, battery monitor, serial config
+- Firmware v2.0 compile-verified (PlatformIO); hardware tests NOT TESTED

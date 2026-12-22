@@ -7,7 +7,7 @@
 
 | # | Component | Qty | Verified Specs | Notes | Product Link |
 |---|-----------|-----|----------------|-------|--------------|
-|| 1 | ESP32 38-pin Development Board with Terminal Block | 1 | Generic 38-pin variant with terminal blocks, main MCU | **TBD: exact model/pinout** | [Lazada - ESP32 38-pin Expansion Board](https://www.lazada.com.ph/products/expansion-board-for-30pin-38pin-esp32-development-board-terminal-block-type-i4540319304-s26017613003.html) |
+| 1 | ESP32 38-pin Development Board with Terminal Block | 1 | Generic 38-pin variant with terminal blocks, main MCU | **TBD: exact model/pinout** | [Lazada - ESP32 38-pin Expansion Board](https://www.lazada.com.ph/products/expansion-board-for-30pin-38pin-esp32-development-board-terminal-block-type-i4540319304-s26017613003.html) |
 | 2 | MPU6050 Breakout | 1 | Soldered variant, I²C, accelerometer + gyroscope | Impact detection | [Lazada - MPU6050](https://www.lazada.com.ph/products/triple-axis-accelerometer-and-gyro-breakout-mpu6050-i309260737-s609286653.html) |
 | 3 | SIM808 Module | 1 | GSM + GPS, TTL UART, DC044/V_IN/Li-Po inputs | Antennas included | [Lazada - SIM808](https://www.lazada.com.ph/products/pdp-i141829650-s161561560.html) |
 | 4 | Grove LED — Green | 1 | Module form factor | Normal status | [Lazada - Grove LED](https://www.lazada.com.ph/products/grove-blue-red-green-purple-led-arduino-raspberry-pi-compatible-i1932813041-s8305193829.html) |
@@ -27,6 +27,15 @@
 | 18 | 4.7 kΩ Resistor | 0–2 | ¼W, any tolerance | I²C pull-ups — **only if your MPU6050 breakout has none** (most GY-521-style boards already do). See WIRING.md 6.2 | (Not needed if breakout has pull-ups) |
 | 19 | Heat-shrink / Electrical Tape | 1 | — | Insulating the parallel pack joints (SETUP.md Step 1) | (Consumable) |
 | 20 | HBK Travel Car Charger — **C103 USB-C variant** | 1 | 12/24V accessory socket → **5V output on USB Type-C**, dual USB output | **Charging source for the TP4056**: its Type-C output connects directly to the **TP4056 Type-C port**. **Order variant `C103 TYPE-C`** (not C102 / micro-V8 / iOS) | [Lazada - HBK Car Charger C103 USB-C](https://www.lazada.com.ph/products/hbk-travel-car-charger-c102-c103-dual-usb-output-for-andriod-micro-v8-and-type-c-ios-onhand-sale-i4112106562-s133615824176.html) |
+| 21 | Momentary Push Button (SW2, normally-open, panel-mount) | 1 | Active LOW to GND; 8 mm panel hole (verify switch body) | **Phase 2** — cancel during 15 s window (GPIO4, internal pull-up) | (User supplied — no Lazada link captured) |
+| 22 | I²C Voice Recognition Module | 1 | 3.3 V-compatible logic; I²C address **0x30**; result-register read protocol (model TBD) | **Phase 2** — voice keyword cancellation. Exact module/protocol **NEED USER INPUT**; adapt `VOICE_*` defines in firmware | (User supplied — no Lazada link captured) |
+| 23 | Resistor 100 kΩ, 1% ¼W | 2 | R1/R2 battery-monitor divider | **Phase 2** — switched rail → GPIO34, ratio 2.0 (max 2.1 V at pin) | (Standard part) |
+| 24 | Ceramic Capacitor 100 nF (0.1 µF) | 2 | 16 V+ | **Phase 2** — 1× ADC filter at GPIO34 to GND; 1× optional button debounce across SW2 | (Standard part) |
+
+**Phase 2 additions (items 21–24)** complete the previously deferred
+push-button cancellation, voice cancellation, battery monitoring, and enable the
+runtime serial console (`SETPHONE`, `SETTHRESH`, `STATUS`). Items 21–24 have no
+captured Lazada links; source equivalents locally and verify specs before build.
 
 **Not listed here:** enclosure mounting hardware (standoffs, screws, cable
 glands, sealant, Velcro) is itemized separately in **SETUP.md §14.18**.
@@ -160,6 +169,42 @@ a link is dead.
 - **Mounting:** Internal standoffs or external brackets
 - **Cable glands:** TBD for antenna/power entry
 
+#### Phase 2 Additions
+
+##### Momentary Push Button (Cancel)
+- **Type:** Normally-open momentary tactile / panel-mount push button
+- **Wiring:** One terminal to ESP32 **GPIO4**, other terminal to **GND**;
+  firmware enables the internal pull-up (active LOW, idle HIGH)
+- **Debounce:** 50 ms software debounce + optional 100 nF across the switch
+- **Mounting:** Front panel, 8 mm hole (check actual switch body)
+- **Behavior:** Stable press during `CONFIRMATION_WINDOW` cancels the alert and
+  returns to MONITORING; ignored outside the window
+
+##### I²C Voice Recognition Module
+- **Interface:** I²C, 7-bit address **0x30** (default assumed; shared GPIO21/22)
+- **Logic/power:** 3.3 V — **ESP32 inputs are NOT 5 V tolerant**; if the module
+  is 5 V-only, add a bidirectional level shifter and do not power its I/O from 5 V
+- **Protocol assumed by firmware:** write result-register address `0x00`, then
+  read 1 byte; `0x00` = no command, `0x01` = cancel keyword
+- **⚠️ Model/protocol TBD — NEED USER INPUT:** the firmware isolates the module
+  behind `VOICE_I2C_ADDR`, `VOICE_REG_RESULT`, and `VOICE_CMD_CANCEL`; verify the
+  actual module's datasheet and adapt those defines / `readVoiceCommand()` if
+  its register map or keyword ID differs
+- **Fail-safe:** module is probed at boot; if absent, a warning is logged and
+  voice cancel is disabled while the push button still works
+- **Pull-ups:** check whether the module has onboard pull-ups — total bus
+  pull-up must stay ≥ ~1.0 kΩ (MPU6050 breakout typically already fits 2.2–4.7 kΩ)
+
+##### Battery Monitor Divider
+- **R1:** 100 kΩ (¼W, 1% preferred) from switched rail (SW1 output / SIM808 BAT+) to GPIO34
+- **R2:** 100 kΩ from GPIO34 to GND → ratio **2.0** (4.2 V pack → 2.1 V at pin)
+- **C1:** 100 nF from GPIO34 to GND (ADC sample-and-hold filter)
+- **ESP32 pin:** GPIO34 = ADC1_CH6, **input-only**, 12-bit, 11 dB attenuation
+- **Draw:** ~21 µA at 4.2 V; taps after SW1 so it is zero when powered off
+- **Accuracy:** ESP32 ADC is approximate; verify against a multimeter and record
+  the measured error (TESTING.md §9.8 P5). Adjust `BATTERY_DIVIDER_RATIO` if
+  precision 1% resistors are not used.
+
 ---
 
 ### 2.3 Items Requiring Physical Verification
@@ -176,12 +221,18 @@ a link is dead.
 | Car charger variant & output | Received **C103 TYPE-C** (not C102/V8/iOS); **5V on its Type-C output at the TP4056 port** under load |
 | Li-Po cell protection | Protected vs bare cells |
 | Grove LED pinout | Signal pin position |
+| Push button (SW2) | Normally-open, tactile action, fits 8 mm panel hole, panel-mount or wired |
+| Voice module | 3.3 V logic, I²C address 0x30, register map / cancel keyword ID matches firmware defines |
+| Battery divider | R1/R2 = 100 kΩ (±1%), measure GPIO34 ≤ 2.1 V at 4.2 V pack, reading matches multimeter |
+| 100 nF capacitors | Placed at GPIO34–GND and (optional) across SW2 |
 
 ---
 
-### 2.4 NOT in BOM (Phase 2 Only)
+### 2.4 NOT in BOM (Out of Scope)
 
-- Push button
-- Microphone / voice module
 - LCD / OLED
 - Additional MCU (Raspberry Pi, Arduino)
+- ADXL345
+- Telegram bot / cloud dashboard / mobile or web app
+- Database / external server
+- Speaker (the voice module provides recognition only, not audio output)

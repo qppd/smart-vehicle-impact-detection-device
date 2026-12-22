@@ -3,7 +3,7 @@
 
 **Project:** Development of an IoT-Based Vehicle Impact Detection System with GPS Location Tracking and Automated EMS Notification at Taytay, Rizal
 
-**Phase:** Phase 1 — Current Prototype (impact detection → countdown → GPS → SMS)
+**Phase:** Phase 2 — Complete Prototype (impact detection → countdown with button/voice cancellation → GPS → SMS, plus battery monitoring and runtime configuration)
 
 ---
 
@@ -18,7 +18,7 @@
 | 5 | `FLOWCHART.md` | System flowchart, state machine |
 | 6 | `WIRING.md` | Pin assignments, complete wiring guide |
 | 7 | `STACKS.md` | Software stack, firmware architecture, sensor/GPS/SMS guides |
-| 8 | `FIRMWARE.md` | Complete ESP32 firmware code |
+| 8 | `FIRMWARE.md` | Complete ESP32 firmware code (Phase 2, v2.0) |
 | 9 | `TESTING.md` | Testing, calibration, validation, checklist |
 | 10 | `TROUBLESHOOTING.md` | Common failures & fixes |
 | 11 | `VALIDATION-REPORT.md` | Full audit report: status, validation results, remaining issues, build procedure |
@@ -29,19 +29,35 @@
 
 ```
 POWER ON → INIT → CHECK MPU6050 → CHECK SIM808 → POWER GPS → NORMAL MONITORING (GREEN LED)
-  → MPU6050 loop
+  → MPU6050 loop (+ battery monitor)
     → IMPACT DETECTED → RED LED ON → BUZZER WARNING → 15 s CONFIRMATION WINDOW
-      → CANCELLED? → Reset to monitoring (Phase 2 only)
+      → CANCELLED (push button OR voice command)? → Reset to monitoring (GREEN LED)
       → NOT CANCELLED → GPS ACQUISITION → FORMAT SMS → SEND SMS → EMERGENCY STATE
 ```
+
+Battery voltage (GPIO34 divider) is sampled every second; low battery warns on serial
+below 3.60 V. Runtime settings are configured over the USB serial console
+(`SETPHONE`, `SETTHRESH`, `STATUS`, `HELP`) and stored in ESP32 NVS.
 
 ---
 
 ## Phase 1 vs Phase 2
 
-**Phase 1 (Implemented):** Impact detection → warning → countdown → GPS → SMS
+**Phase 1 (baseline):** Impact detection → warning → countdown → GPS → SMS.
 
-**Phase 2 (Deferred):** Push-button cancellation, voice recognition/cancellation
+**Phase 2 (implemented in firmware v2.0 / design — hardware not yet tested):**
+- Push-button cancellation during the 15 s confirmation window (GPIO4, active LOW, 50 ms debounce)
+- I²C voice recognition/cancellation during the confirmation window (I²C address 0x30, shared bus with MPU6050)
+- Battery voltage monitoring (100 kΩ / 100 kΩ divider on switched rail → GPIO34 ADC1_CH6, 100 nF filter)
+- Runtime configuration over USB serial console with NVS persistence (`SETPHONE`, `CLEARPHONE`, `SETTHRESH`, `STATUS`, `HELP`)
+- Voice module is optional/fail-safe: if not detected at boot, voice cancel is disabled and the push button still works
+
+**Out of scope (not included):** LCD/OLED display, Raspberry Pi / Arduino Mega, ADXL345, Telegram bot, Wi-Fi cloud dashboard, mobile/web application, database/external server, speaker.
+
+> **Hardware test status:** all hardware tests in `TESTING.md` remain **NOT TESTED**.
+> Firmware v2.0 has been **compile-verified** with PlatformIO (ESP32 Arduino framework),
+> but no physical measurements, SMS delivery, or cancellation tests have been run yet.
+> See `VALIDATION-REPORT.md` for the full audit.
 
 ---
 
@@ -52,3 +68,6 @@ POWER ON → INIT → CHECK MPU6050 → CHECK SIM808 → POWER GPS → NORMAL MO
 - SIM808: transmit current bursts up to ~2 A — ensure power path can handle it
 - SIM808: install 1000µF 25V capacitor at power input to smooth voltage drops during TX bursts
 - TP4056: charger only, NOT a 5 V regulator
+- Battery monitor divider: GPIO34 is input-only and 3.3 V max — verify ≤ 2.1 V at GPIO34 with a 4.2 V pack before connecting
+- Voice module: 3.3 V logic only (ESP32 inputs are NOT 5 V tolerant); verify I²C pull-up total stays ≥ ~1.0 kΩ
+- Push button: GPIO4 uses the internal pull-up, switch to GND (active LOW); add the optional 100 nF debounce capacitor if long leads pick up noise

@@ -7,7 +7,7 @@
 
 Develop an IoT-based vehicle impact/collision detection device installed inside a vehicle. The device detects suspected impacts, acquires GPS location, and sends an automated SMS emergency notification to a registered EMS/hospital recipient.
 
-### 1.2 Phase 1 — Current Prototype (Implemented)
+### 1.2 Phase 2 — Complete Prototype (Implemented in Firmware/Design)
 
 | Feature | Status |
 |---------|--------|
@@ -19,26 +19,33 @@ Develop an IoT-based vehicle impact/collision detection device installed inside 
 | Red LED — impact/emergency indication | Implemented |
 | Buzzer — audible warning | Implemented |
 | 15-second emergency confirmation window | Implemented |
+| Push-button cancellation during window (GPIO4, active LOW, 50 ms debounce) | Implemented (Phase 2) |
+| I²C voice recognition/cancellation (address 0x30, optional/fail-safe) | Implemented (Phase 2) |
+| Battery voltage monitoring (GPIO34, 100k/100k divider, 1 s sample) | Implemented (Phase 2) |
+| Runtime configuration over USB serial + NVS (`SETPHONE`, `SETTHRESH`, `STATUS`, `HELP`) | Implemented (Phase 2) |
 | Automatic SMS if not cancelled | Implemented |
 | GPS location in emergency SMS | Implemented |
 | Operation from Li-Po battery system | Implemented |
 | Weatherproof enclosure installation | Implemented |
 
-> **Status legend:** *Implemented* means implemented in the Phase 1 firmware /
-design documentation. **Physical build and test status: TBD / NEED USER INPUT —
-no test has been performed yet (see TESTING.md, all tests NOT YET TESTED).**
+> **Status legend:** *Implemented* means implemented in the Phase 2 firmware v2.0 / design documentation. **Physical build and test status: TBD / NEED USER INPUT — no test has been performed yet (see TESTING.md, all tests NOT YET TESTED).** Firmware v2.0 is compile-verified only (see VALIDATION-REPORT.md).
 
-### 1.3 Phase 2 — Future Enhancements (Deferred)
+### 1.3 Phase 2 — Previously Deferred Features (Now Included)
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| Push-button cancellation | **NOT INCLUDED** | Marked TBD — hardware not supplied |
-| Voice recognition/cancellation | **NOT INCLUDED** | Marked TBD — hardware not supplied |
-| Microphone/voice command | **NOT INCLUDED** | No microphone in BOM |
+| Push-button cancellation | **Implemented** | SW2 on GPIO4 to GND, internal pull-up, 50 ms debounce; BOM item 21 |
+| Voice recognition/cancellation | **Implemented** | I²C module at 0x30, generic result-register adapter; BOM item 22; verify module protocol |
+| Microphone/voice command | **Implemented via voice module** | The module provides its own microphone; no separate microphone listed |
+| Battery voltage monitoring | **Implemented** | 100 kΩ / 100 kΩ divider + 100 nF on switched rail → GPIO34 ADC1_CH6; BOM items 23–24 |
+| Runtime SMS/threshold configuration | **Implemented** | USB serial console + ESP32 NVS (`Preferences`, namespace `vidcfg`) |
 
-Architecture must allow Phase 2 additions without redesigning the entire system.
+Fail-safe behavior: if the voice module is not detected at boot, voice
+cancellation is disabled with a warning and the push button continues to work.
+Cancellation returns the device to monitoring with a fresh 3 s cooldown and
+sends no SMS. Inputs are ignored after the 15 s window.
 
-### 1.4 Currently NOT Included (Do Not Add)
+### 1.4 Out of Scope (Not Included)
 
 - LCD / OLED display
 - Raspberry Pi / Arduino Mega
@@ -47,11 +54,9 @@ Architecture must allow Phase 2 additions without redesigning the entire system.
 - Wi-Fi cloud dashboard
 - Mobile application / web application
 - Database / external server
-- Speaker / microphone
-- Voice-recognition module
-- Push button
+- Speaker (the voice module provides recognition only, not audio output)
 
-These may only appear in a clearly labeled **Future Enhancement / Phase 2** section.
+These are not part of Phase 2 and remain future-enhancement ideas only.
 
 ### 1.5 SIM Card
 
@@ -90,8 +95,8 @@ IMPACT DETECTED?
       ↓
      15-SECOND CONFIRMATION WINDOW
       ↓
-     CANCELLATION?
-     ├── YES → Reset to monitoring
+     CANCELLATION? (push button OR voice command)
+     ├── YES → Reset to monitoring (no SMS, fresh 3 s cooldown)
      └── NO
          ↓
        GET GPS LOCATION
@@ -105,13 +110,24 @@ IMPACT DETECTED?
        LOG/INDICATE RESULT
 ```
 
-### 1.7 Phase 1 Cancellation Mechanism
+### 1.7 Phase 2 Cancellation Mechanism
 
-Since push button and voice recognition are deferred, the 15-second confirmation window in Phase 1 has NO user cancellation input. The system MUST send the emergency SMS after the countdown expires.
+The 15-second confirmation window accepts either of two cancellation inputs:
 
-Mark the human cancellation interface as: **TBD / Phase 2 — Push Button or Voice Command**
+1. **Push button SW2** on GPIO4 (other terminal to GND, internal pull-up, active
+   LOW, 50 ms software debounce + optional 100 nF across the switch).
+2. **I²C voice recognition module** at address 0x30 on the shared GPIO21/22 bus
+   (polled every 100 ms during the window; result register `0x00`; cancel
+   command ID `0x01` — generic adapter, verify against the actual module's
+   datasheet).
 
-Do not invent an alternative cancellation mechanism.
+Either input cancels the alert: red LED and buzzer turn off, green LED turns on,
+no SMS is sent, and a fresh 3 s impact cooldown prevents immediate re-trigger.
+After the 15 s window expires, cancellation inputs are ignored (GPS/SMS/EMERGENCY
+continue normally; only a power cycle resets EMERGENCY).
+
+If the voice module is absent at boot, the firmware logs a warning and disables
+voice cancellation; the push button remains fully functional.
 
 ### 1.8 Impact Detection Requirements
 
@@ -146,9 +162,15 @@ Required considerations:
 
 - Configurable emergency SMS format
 - Registered EMS/hospital recipient (configurable, NOT hard-coded in public docs)
+  — set at runtime with `SETPHONE +63XXXXXXXXXX` on the USB serial console
+  (stored in ESP32 NVS) or via the compiled `EMS_PHONE_NUMBER` default
+- Number validation: leading `+`, 8–15 digits; phone numbers printed masked in
+  logs/status (`+63******1234`)
 - GPS location in SMS
 - Google Maps link
 - Handle GPS unavailable case
+- Handle missing/invalid EMS number: log `[SMS] EMS number not configured/invalid
+  — skipping SMS`, still enter EMERGENCY state
 
 ### 1.11 UART Requirements
 
@@ -171,6 +193,7 @@ Required considerations:
 - Verify before connecting: polarity, voltage, ground common
 - **Charging requires the main switch ON** (as-built; see WIRING.md 6.4)
 - **Practical empty voltage ≈ 3.6 V** — SIM808 stops below 3.4 V and the XL6009E1 boost is only rated from 3.6 V
+- **Phase 2 battery monitor:** 100 kΩ from switched rail (after SW1) to GPIO34, 100 kΩ GPIO34→GND, 100 nF GPIO34→GND; max 2.1 V at pin with a 4.2 V pack; low-battery warning logged below 3.60 V
 
 ### 1.13 Engineering Standards
 
@@ -280,6 +303,38 @@ Required considerations:
 3. Route wires away from moving parts and heat sources.
 4. Label critical connections if helpful.
 
+#### Step 13: Cancel Push Button (Phase 2)
+1. Wire SW2 terminal 1 to **ESP32 GPIO4** (22 AWG yellow).
+2. Wire SW2 terminal 2 to **ESP32 GND** (22 AWG black).
+3. Optional: solder a **100 nF** ceramic capacitor across SW2 terminals for
+   hardware debounce.
+4. With power on, measure GPIO4: idle ≈ 3.3 V (internal pull-up); pressed = 0 V.
+5. Mount SW2 in the 8 mm front-panel hole labeled "CANCEL" (see §14.17).
+
+#### Step 14: I²C Voice Recognition Module (Phase 2)
+1. Verify the module is **3.3 V logic-compatible** (use a level shifter if it is
+   5 V-only; ESP32 inputs are not 5 V tolerant).
+2. Connect module **VCC → ESP32 3.3V** (red) and **GND → ESP32 GND** (black).
+3. Connect module **SDA → ESP32 GPIO21** and **SCL → ESP32 GPIO22** (shared with
+   the MPU6050; addresses 0x30 and 0x68 do not conflict).
+4. Check I²C pull-ups: with both breakouts fitted, total pull-up resistance on
+   SDA/SCL must stay ≥ ~1.0 kΩ (inspect/measure before adding external 4.7 kΩ).
+5. Train/configure the module's **cancel keyword** to return command ID `0x01`
+   from register `0x00` (or adapt `VOICE_I2C_ADDR`, `VOICE_REG_RESULT`,
+   `VOICE_CMD_CANCEL` in firmware to match the module datasheet).
+6. Mount the module near the ESP32 on the reserved ~30×20 mm space (§14.17) so
+   the microphone opening is not blocked.
+
+#### Step 15: Battery Monitor Divider (Phase 2)
+1. Connect **R1 (100 kΩ, 1%)** from the **switched rail** (SW1 output / SIM808
+   BAT+ node — after the switch) to a junction on **ESP32 GPIO34**.
+2. Connect **R2 (100 kΩ, 1%)** from the GPIO34 junction to **ESP32 GND**.
+3. Connect **C1 (100 nF)** from the GPIO34 junction to **ESP32 GND**, placed close
+   to the ESP32.
+4. With power off, verify R1 ≈ 100 kΩ, R2 ≈ 100 kΩ, and no short to adjacent pins.
+5. With power on (pack ≤ 4.2 V), measure **GPIO34 ≤ 2.1 V** vs GND before running
+   the firmware. Never connect GPIO34 directly to the battery rail.
+
 ---
 
 ### 1.15 Enclosure Layout (from 14_ENCLOSURE_LAYOUT.md)
@@ -309,6 +364,9 @@ Required considerations:
 | Grove LEDs (each) | 20 × 20 × 12 | Panel-mount, 8mm hole |
 | Buzzer | 12 × 12 × 8 | Panel-mount, 6-8mm hole |
 | Rocker Switch | 15 × 10 × 12 | Panel-mount, 12mm hole |
+| Cancel Push Button SW2 (Phase 2) | 12 × 12 × 10 | Panel-mount, 8mm hole |
+| I²C Voice Module (Phase 2) | 30 × 20 × 8 | Near ESP32; microphone opening unobstructed |
+| Battery Divider R1/R2/C1 (Phase 2) | 15 × 10 × 5 | 2× 100 kΩ + 100 nF near ESP32 GPIO34 |
 | Wiring harness | Variable | Allow space for cable routing |
 
 #### 14.3 Recommended Layout (Top-Down View)
@@ -361,6 +419,9 @@ Using bottom-left of internal space as origin (0,0), dimensions in mm:
 | Rocker Switch | 130 | 130 | 12 | Panel-mount in right wall |
 | USB-C (ESP32) | 50 | 10 | - | Cutout in left wall |
 | USB-C (TP4056) | 20 | 10 | - | Cutout in left wall (or shared) |
+| Cancel Push Button SW2 | 55 | 130 | 10 | Panel-mount, 8mm front hole |
+| Voice Module (Phase 2) | 85 | 75 | 8 | Adhesive/standoff near ESP32 |
+| Battery Divider (Phase 2) | 45 | 40 | 5 | Small perfboard near ESP32 |
 
 #### 14.5 Mounting Hole Pattern
 
@@ -375,6 +436,7 @@ Using bottom-left of internal space as origin (0,0), dimensions in mm:
 - Red LED: 8mm hole
 - Buzzer: 6-8mm hole + sound holes (3-4mm × 4-6)
 - Rocker Switch: 12mm × 8mm rectangular (or per switch spec)
+- Cancel Push Button SW2: 8mm hole (check switch body) — front panel
 - USB-C ports: 9mm × 7mm rectangular
 - Antenna cables: 3-4mm holes for cable pass-through
 
@@ -508,12 +570,16 @@ USB cables: Strain relief at exit point
 
 **Tolerance:** Allow 2-3mm clearance on all sides.
 
-#### 14.17 Phase 2 Provisions
+#### 14.17 Phase 2 Additions (Installed)
 
-Reserve space for:
-- Push button: 8mm hole on front panel
-- Voice module: ~30×20mm PCB space near ESP32
-- Additional status LED: extra panel hole
+Reserve/plan space for the implemented Phase 2 hardware:
+- **Cancel push button SW2:** 8mm hole on front panel, left of/near Green LED,
+  labeled "CANCEL"; wired to GPIO4 and GND (Step 13)
+- **I²C voice module:** ~30×20mm PCB space near ESP32; microphone opening facing
+  the front panel (not sealed behind solid plastic) so voice commands are picked up
+- **Battery divider:** 2× 100 kΩ resistors + 100 nF capacitor on a small perfboard
+  near ESP32 GPIO34/GND; keep leads short and away from antenna cables
+- **Optional hardware debounce capacitor:** 100 nF across SW2 terminals
 
 #### 14.18 Bill of Materials for Enclosure
 
@@ -543,6 +609,10 @@ Reserve space for:
 - [ ] Heat-generating components have airflow
 - [ ] Center of gravity stable
 - [ ] Mounting holes for vehicle attachment (external brackets)
+- [ ] **Phase 2:** SW2 panel-mounted and accessible from front panel
+- [ ] **Phase 2:** voice module microphone opening unobstructed
+- [ ] **Phase 2:** battery divider secured, GPIO34 ≤ 2.1 V, 100 nF fitted
+- [ ] **Phase 2:** USB serial port accessible for configuration commands
 
 #### 14.20 Final Notes
 
@@ -557,42 +627,46 @@ Reserve space for:
 
 #### 17.1 Purpose
 
-This guide explains what can be demonstrated for the **Chapter 1–3 defense/prototype presentation**. It clearly identifies implemented features vs. future enhancements.
+This guide explains what can be demonstrated for the **Chapter 1–3 defense/prototype presentation** now that Phase 2 is complete in firmware/design. It clearly identifies implemented features vs. out-of-scope items.
 
-#### 17.2 Implemented Features (Phase 1 — Ready for Demo)
+#### 17.2 Implemented Features (Phase 2 — Ready for Demo after Hardware Testing)
 
 | Feature | Status | Demo Method |
 |---------|--------|-------------|
-| **Impact Detection** | ✅ Implemented | Shake/tap device; red LED + buzzer activate |
-| **MPU6050 Processing** | ✅ Implemented | Serial monitor shows raw/dynamic acceleration |
-| **ESP32 Processing** | ✅ Implemented | State machine visible on serial output |
-| **Green LED (Normal)** | ✅ Implemented | ON during monitoring |
-| **Red LED (Impact)** | ✅ Implemented | ON + flashing during countdown |
-| **Buzzer Warning** | ✅ Implemented | Beeps on impact, pattern during countdown |
-| **GPS Acquisition** | ✅ Implemented | After 15s, GPS fix shown on serial |
-| **SIM808 SMS** | ✅ Implemented | SMS sent to configured number |
-| **Emergency Countdown** | ✅ Implemented | 15-second timer visible on serial |
-| **GPS in SMS** | ✅ Implemented | Lat/long + Google Maps link in SMS |
-| **No-Fix Handling** | ✅ Implemented | SMS says "GPS unavailable (no fix)" |
+| **Impact Detection** | Implemented | Shake/tap device; red LED + buzzer activate |
+| **MPU6050 Processing** | Implemented | Serial monitor shows raw/dynamic acceleration |
+| **ESP32 Processing** | Implemented | State machine visible on serial output |
+| **Green LED (Normal)** | Implemented | ON during monitoring |
+| **Red LED (Impact)** | Implemented | ON + flashing during countdown |
+| **Buzzer Warning** | Implemented | Beeps on impact, pattern during countdown |
+| **Push-Button Cancellation** | Implemented (Phase 2) | Press SW2 during countdown → green LED ON, red/buzzer OFF, no SMS |
+| **Voice Cancellation** | Implemented (Phase 2) | Say configured cancel keyword during countdown → same cancel behavior |
+| **Battery Voltage Monitor** | Implemented (Phase 2) | Serial `[BAT]` line; `STATUS` command shows voltage and LOW flag |
+| **Runtime Configuration** | Implemented (Phase 2) | Serial console `SETPHONE +63...`, `SETTHRESH 2.5`, `STATUS`, `HELP` (saved in NVS) |
+| **GPS Acquisition** | Implemented | After 15 s, GPS fix shown on serial |
+| **SIM808 SMS** | Implemented | SMS sent to configured number |
+| **Emergency Countdown** | Implemented | 15-second timer visible on serial |
+| **GPS in SMS** | Implemented | Lat/long + Google Maps link in SMS |
+| **No-Fix Handling** | Implemented | SMS says "GPS unavailable (no fix)" |
 
-#### 17.3 Features NOT Implemented (Phase 2 — Future Enhancement)
+#### 17.3 Features NOT in Scope
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| **Push-Button Cancellation** | ❌ **Phase 2** | Hardware not supplied; marked TBD in code |
-| **Voice Recognition** | ❌ **Phase 2** | Hardware not supplied; no microphone in BOM |
-| **Voice Cancellation** | ❌ **Phase 2** | Depends on voice recognition module |
-| **Mobile App / Dashboard** | ❌ **Not Planned** | Not in scope |
-| **Telegram / Cloud** | ❌ **Not Planned** | No internet connectivity |
-| **LCD / OLED Display** | ❌ **Not Planned** | Not in BOM |
+| **Mobile App / Dashboard** | Not in scope | Not required |
+| **Telegram / Cloud** | Not in scope | No internet connectivity |
+| **LCD / OLED Display** | Not in scope | Not in BOM |
+| **Speaker / Audio Output** | Not in scope | Voice module handles recognition only |
 
 #### 17.4 Demo Script for Defense
 
 **Duration:** ~5-10 minutes
 
 ##### 1. Power-On & Initialization (1 min)
+- Ensure the pack is charged and the EMS number is configured (`STATUS` over USB serial)
 - Close main power switch
-- Show serial monitor: BOOT → SELF_TEST → MONITORING
+- Show serial monitor: BOOT → SELF_TEST → MONITORING, plus Phase 2 boot lines
+  (`[BOOT] Voice module ...`, `[CFG] ...`, `[BAT] Pack voltage: ...`)
 - Green LED ON, Red LED OFF, buzzer silent
 
 ##### 2. Normal Monitoring (30 sec)
@@ -600,6 +674,8 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 - Serial shows acceleration magnitude ~1.0g
 - Dynamic magnitude ~0.0g
 - No impact detection
+- Type `STATUS` and show state, threshold, masked phone, battery voltage, voice
+  module presence, GPS fix
 
 ##### 3. Impact Detection (1 min)
 - Tap/shake device firmly (simulate impact)
@@ -608,14 +684,20 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 - Serial shows: "IMPACT DETECTED!"
 - State: IMPACT_DETECTED → CONFIRMATION_WINDOW
 
-##### 4. 15-Second Countdown (1 min)
+##### 4. 15-Second Countdown & Cancellation (2 min)
 - Red LED flashes every 500ms
 - Buzzer chirps (50 ms) once per second
 - Serial prints `[CONFIRM] 14 s remaining` … down to `0 s remaining`
-- **Phase 1:** No cancellation possible (no button/voice)
+- **Demo 4a — Button cancel:** short-shake again and press SW2 during the
+  countdown → serial shows `[CONFIRMATION] Cancelled by push button`; red LED and
+  buzzer stop, green LED returns, **no SMS sent**
+- **Demo 4b — Voice cancel:** short-shake again and speak the trained cancel
+  keyword → serial shows `[CONFIRMATION] Cancelled by voice command`; same reset
+- **Demo 4c — Timeout:** short-shake again and do not cancel → countdown reaches
+  `0 s remaining` and proceeds to GPS acquisition
 
 ##### 5. GPS Acquisition (30 sec - 1 min)
-- After 15s, system enters GPS_ACQUISITION
+- After 15s (when not cancelled), system enters GPS_ACQUISITION
 - Serial shows GPS polling
 - Wait for fix (outdoor recommended)
 - Show latitude/longitude on serial
@@ -624,7 +706,7 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 - System enters SMS_SENDING
 - Serial shows AT command sequence
 - Recipient phone receives SMS
--  Show SMS content:
+- Show SMS content:
   ```
   EMERGENCY ALERT: possible vehicle impact.
   Lat: 14.XXXXXX, Lon: 121.XXXXXX
@@ -636,9 +718,14 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 - System enters EMERGENCY state
 - Periodic emergency beep pattern
 - Red LED ON
-- Only power cycle resets (Phase 1)
+- Cancel inputs are ignored here; only power cycle resets
 
-##### 8. Reset Demonstration (30 sec)
+##### 8. Runtime Configuration & Battery (30 sec, optional)
+- Type `STATUS` → shows battery voltage and masked phone
+- Type `SETTHRESH 2.5` → `[CFG] Impact threshold saved: 2.50 g`
+- Reboot to show NVS persistence (do not expose actual phone number on screen)
+
+##### 9. Reset Demonstration (30 sec)
 - Power cycle (switch OFF then ON)
 - System returns to MONITORING
 - Green LED ON, Red LED OFF
@@ -648,27 +735,31 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 1. **Impact Detection Algorithm:**
    - Not simple threshold; uses dynamic magnitude (gravity removed)
    - Persistence check (3 consecutive samples)
-   - Cooldown period (3s) prevents re-trigger
+   - Cooldown period (3s) prevents re-trigger; fresh cooldown after cancellation
 
 2. **State Machine Architecture:**
    - State machine timed with `millis()` (blocking waits only in AT/beep helpers)
    - Clear states: BOOT → MONITORING → IMPACT_DETECTED → CONFIRMATION_WINDOW → GPS_ACQUISITION → SMS_SENDING → EMERGENCY
+   - Confirmation window accepts push-button or voice cancellation and returns to MONITORING
 
 3. **Power Architecture:**
    - 1S2P Li-Po parallel (4000 mAh total)
    - TP4056 for charging only (NOT 5V regulator)
    - Boost converter (XL6009) to 5.0V for ESP32 VIN
    - SIM808 powered directly from battery (3.7V)
+   - Phase 2 battery monitor: 100 kΩ/100 kΩ divider + 100 nF on switched rail → GPIO34; low-battery warning below 3.60 V
 
 4. **Communication:**
-   - MPU6050 via I²C (GPIO21/22)
+   - MPU6050 and I²C voice module share GPIO21/22 (addresses 0x68 and 0x30)
    - SIM808 via UART2 (GPIO16/17) at 115200 baud
    - SMS text mode, GPS via AT+CGNSINF
+   - USB serial console at 115200 baud for runtime configuration (NVS persistence)
 
 5. **Safety Features:**
-   - 15-second cancellation window (Phase 1: auto-send)
+   - 15-second cancellation window with push button (50 ms debounce) or voice keyword
+   - Voice module absence is non-fatal (button still works)
    - GPS timeout (30s) with fallback message
-   - SMS retry (3 attempts, 2 s apart)
+   - SMS retry (3 attempts, 2 s apart); invalid/missing number skips SMS with log and still enters EMERGENCY
    - No explicit watchdog configuration — ESP32 Arduino core defaults apply
 
 #### 17.6 Hardware Walkthrough
@@ -679,13 +770,16 @@ Show the physical prototype:
 2. **Main power switch** (right side)
 3. **LED indicators** (Green = Normal, Red = Emergency)
 4. **Buzzer** (audible alert)
-5. **GPS antenna** (top of enclosure)
-6. **GSM antenna** (side of enclosure)
-7. **USB-C ports** (ESP32 programming + TP4056 charging)
-8. **Internal components:**
+5. **Cancel Push Button** (front panel, labeled CANCEL)
+6. **GPS antenna** (top of enclosure)
+7. **GSM antenna** (side of enclosure)
+8. **USB-C ports** (ESP32 programming/config + TP4056 charging)
+9. **Internal components:**
    - ESP32 38-pin Development Board with Terminal Block
    - MPU6050 breakout
    - SIM808 module
+   - I²C voice module (address 0x30)
+   - Battery divider (2× 100 kΩ + 100 nF)
    - Boost converter
    - TP4056 charger
    - 2× Li-Po 2000mAh (parallel)
@@ -695,31 +789,34 @@ Show the physical prototype:
 Prepare/show calibration data (record actual values — do not pre-fill):
 - Spreadsheet with test scenarios (stationary, driving, bumps, impacts)
 - Maximum normal dynamic magnitude measured
-- Threshold set with safety margin
+- Threshold set with safety margin (default 2.5 g, adjustable with `SETTHRESH`)
 - **False-positive results during driving: NOT YET TESTED** — log them in
   TESTING.md (tests T7–T12). Do not claim "zero false positives" until the
   driving tests have actually been run.
 
 #### 17.8 Known Limitations (Honest Assessment)
 
-1. **Phase 1 has no user cancellation** — SMS always sends after 15s
-2. **GPS requires sky view** — indoor demo will show "GPS unavailable (no fix)"
-3. **SIM card must have load/coverage** — SMS fails without network
-4. **Threshold calibrated for specific vehicle** — needs re-tuning per vehicle
-5. **No battery monitoring in Phase 1** — add in Phase 2
-6. **No deep sleep** — continuous operation, GPS powered at boot; current draw **NOT MEASURED** (rough estimate 200–300 mA at the pack — UNVERIFIED)
+1. **Cancellation only during the 15 s window** — button/voice ignored once GPS/SMS/EMERGENCY starts
+2. **Voice module protocol is a generic adapter** — actual module register map/keyword ID must be verified
+3. **GPS requires sky view** — indoor demo will show "GPS unavailable (no fix)"
+4. **SIM card must have load/coverage** — SMS fails without network; no valid EMS number skips SMS with log
+5. **Threshold calibrated for specific vehicle** — needs re-tuning per vehicle (runtime `SETTHRESH` available)
+6. **Battery reading is approximate** — ESP32 ADC accuracy not yet verified against multimeter (TESTING.md P5)
+7. **No deep sleep** — continuous operation, GPS powered at boot; current draw **NOT MEASURED** (rough estimate 200–300 mA at the pack — UNVERIFIED)
+8. **No low-battery shutdown** — warning only; below ~3.6 V behavior is unverified (F10)
 
 #### 17.9 Q&A Preparation
 
 | Question | Answer |
 |----------|--------|
-| "Why no cancellation button?" | Deferred to Phase 2; hardware not provided; architecture ready for it |
+| "How do you cancel a false alarm?" | Press SW2 or speak the configured cancel keyword during the 15 s confirmation window; returns to monitoring with no SMS |
+| "What if the voice module fails?" | Boot probe detects absence, logs a warning, disables voice cancel; push button still works |
 | "What if GPS fails?" | Sends SMS with "GPS unavailable (no fix)" after the 30 s timeout |
-| "How accurate is impact detection?" | Threshold-based impact detection (\|√(x²+y²+z²)−1g\| > 2.5 g + 3-sample persistence); accuracy is **NOT YET VALIDATED** — it must be calibrated per vehicle (TESTING.md §9.5) |
-| "Can it detect rollover?" | Not in Phase 1; gyroscope data available for Phase 2 |
+| "How accurate is impact detection?" | Threshold-based impact detection (\|√(x²+y²+z²)−1g\| > 2.5 g default + 3-sample persistence); accuracy is **NOT YET VALIDATED** — it must be calibrated per vehicle (TESTING.md §9.5) |
+| "Can it detect rollover?" | Not in Phase 2; gyroscope data available for future work |
 | "Battery life?" | **NOT MEASURED** — depends on usage; estimate must be obtained from test T11 |
 | "Why SMS not internet?" | Reliable in areas without data coverage; works on basic GSM |
-| "Commercial viability?" | Prototype only; needs certification, ruggedization, regulatory |
+| "How is the phone number configured?" | `SETPHONE +63XXXXXXXXXX` over USB serial, saved in ESP32 NVS (or compiled `EMS_PHONE_NUMBER` default); masked in logs |
 | "How do you charge it in a vehicle?" | **HBK Travel car charger, `C103 TYPE-C` variant (BOM item 20)** → vehicle 12/24V accessory socket → USB-C → TP4056 input; main switch must be ON while charging (B+ sits after the switch) |
 
 #### 17.10 Presentation Tips
@@ -728,23 +825,27 @@ Prepare/show calibration data (record actual values — do not pre-fill):
 - Have a second phone ready to receive SMS
 - Pre-charge batteries before demo
 - Test GPS fix beforehand (cold start can take 30s)
+- Configure the EMS number (`SETPHONE`) and threshold (`SETTHRESH`) before the demo; avoid showing the real phone number on screen
+- Test button and voice cancellation separately before the demo
 - Bring backup USB cable and power bank
 - Prepare slides showing block diagram, state machine, calibration data
 
 #### 17.11 Summary
 
-**Phase 1 implements the complete alert chain in firmware** (to be verified by
+**Phase 2 implements the complete alert chain in firmware** (to be verified by
 hardware testing — see TESTING.md):
 - Detects impacts with a calibrated, persistence-checked algorithm
 - Warns with LED + buzzer for 15 seconds
+- Accepts push-button or voice cancellation and returns to monitoring without SMS
+- Monitors battery voltage and warns on serial below 3.60 V
+- Supports runtime configuration of phone/threshold over USB serial with NVS persistence
 - Acquires GPS location
 - Sends emergency SMS with location
-- Handles GPS/network failures with documented fallbacks
+- Handles GPS/network/number failures with documented fallbacks
 
-**Current status: NOT YET TESTED on hardware.** Every claim above must be
-confirmed with the test procedures in TESTING.md before it is presented as working.
-
-**Phase 2 additions** (push button, voice) are clearly separated and architecturally supported.
+**Current status: NOT YET TESTED on hardware.** Firmware v2.0 is compile-verified
+with PlatformIO only. Every claim above must be confirmed with the test procedures
+in TESTING.md before it is presented as working.
 
 ---
 
@@ -770,6 +871,10 @@ confirmed with the test procedures in TESTING.md before it is presented as worki
 | H14 | IP65 Enclosure 160×160×90 | ☐ | Gasket + screws |
 | H15 | Dupont Wire Kit | ☐ | Prototyping |
 | H16 | TNT SIM Card (registered) | ☐ | Balance + coverage |
+| H17 | Cancel Push Button SW2 (Phase 2) | ☐ | Normally-open, 8 mm panel hole |
+| H18 | I²C Voice Module 0x30 (Phase 2) | ☐ | 3.3 V logic; verify register map/keyword ID |
+| H19 | 100 kΩ 1% Resistors ×2 (Phase 2) | ☐ | Battery divider R1/R2 |
+| H20 | 100 nF Ceramic Capacitors ×2 (Phase 2) | ☐ | ADC filter C1 + optional SW2 debounce |
 
 #### 19.2 Power Architecture Checklist
 
@@ -785,6 +890,8 @@ confirmed with the test procedures in TESTING.md before it is presented as worki
 | P8 | Common ground continuity | ☐ | _____ Ω |
 | P9 | Main switch operation | ☐ | ☐ ON ☐ OFF |
 | P10 | No short circuits (power rails) | ☐ | |
+| P11 | Battery divider midpoint at GPIO34 (≤ 2.1 V at 4.2 V pack) | ☐ | _____ V |
+| P12 | GPIO34 reading matches pack/2 (power off: R1≈R2≈100 kΩ) | ☐ | R1=_____ Ω R2=_____ Ω |
 
 #### 19.3 Wiring Checklist
 
@@ -814,14 +921,24 @@ confirmed with the test procedures in TESTING.md before it is presented as worki
 | W22 | ESP32 3.3V → Buzzer VCC (if needed) | ☐ | _____ |
 | W23 | ESP32 GND → Buzzer GND | ☐ | _____ |
 | W24 | 1000µF 25V across SIM808 BAT+/BAT- (polarity correct) | ☐ | _____ |
+| W25 | ESP32 GPIO4 → SW2 terminal 1 | ☐ | _____ |
+| W26 | SW2 terminal 2 → ESP32 GND | ☐ | _____ |
+| W27 | 100 nF across SW2 terminals (optional debounce) | ☐ | _____ |
+| W28 | ESP32 GPIO21 → Voice Module SDA (shared with MPU6050) | ☐ | _____ |
+| W29 | ESP32 GPIO22 → Voice Module SCL (shared with MPU6050) | ☐ | _____ |
+| W30 | ESP32 3.3V → Voice Module VCC (3.3 V logic verified) | ☐ | _____ |
+| W31 | ESP32 GND → Voice Module GND | ☐ | _____ |
+| W32 | SW1 output (switched rail) → R1 100 kΩ → GPIO34 junction | ☐ | _____ |
+| W33 | GPIO34 junction → R2 100 kΩ → ESP32 GND | ☐ | _____ |
+| W34 | GPIO34 junction → C1 100 nF → ESP32 GND | ☐ | _____ |
 
 #### 19.4 Software Checklist
 
 | # | Item | Verified | Notes |
 |---|------|----------|-------|
 | S1 | ESP32 board package installed | ☐ | Version: _____ |
-| S2 | Firmware compiled (no errors) | ☐ | |
-| S3 | EMS_PHONE_NUMBER configured | ☐ | +63__________ |
+| S2 | Firmware compiled (no errors) | ☐ | v2.0 Phase 2 |
+| S3 | EMS phone configured (`SETPHONE` saved in NVS or `EMS_PHONE_NUMBER`) | ☐ | Masked: +63******____ |
 | S4 | GPIO pins match hardware | ☐ | Verified in config.h |
 | S5 | MPU6050 init successful | ☐ | Serial: "MPU6050 OK" |
 | S6 | SIM808 AT commands respond | ☐ | Serial: "SIM808 OK" |
@@ -836,6 +953,13 @@ confirmed with the test procedures in TESTING.md before it is presented as worki
 | S15 | SMS retry mechanism tested | ☐ | 3 retries |
 | S16 | Emergency state entered | ☐ | After SMS |
 | S17 | Power cycle resets to monitoring | ☐ | |
+| S18 | Push-button cancellation works (no SMS) | ☐ | Serial: "Cancelled by push button" |
+| S19 | Voice module detected at boot (or absent warning) | ☐ | Serial: "[BOOT] Voice module ..." |
+| S20 | Voice cancellation works (no SMS) | ☐ | Serial: "Cancelled by voice command" |
+| S21 | Battery voltage shown in boot/STATUS, matches multimeter | ☐ | Pack _____ V, STATUS _____ V |
+| S22 | Low-battery warning below 3.60 V (bench supply) | ☐ | Serial: "[BAT] LOW BATTERY" |
+| S23 | `SETPHONE` / `SETTHRESH` persist across reboot (NVS) | ☐ | `STATUS` after reset |
+| S24 | Invalid phone/number/threshold rejected | ☐ | Usage message printed |
 
 #### 19.5 Mechanical Checklist
 
@@ -876,6 +1000,15 @@ date for each; never mark a box PASS without a real observation.
 | T10: Power cycle reset | ☐ ☐ | |
 | T11: Battery life estimate | ☐ ☐ | _____ hours |
 | T12: Enclosure IP65 (spray test) | ☐ ☐ | Optional |
+| P1: Push-button cancel during window | ☐ ☐ | No SMS; green LED ON |
+| P2: Button debounce / bounce rejection | ☐ ☐ | Contact bounce does not cancel |
+| P3: Voice cancel during window | ☐ ☐ | No SMS; green LED ON |
+| P4: Voice module absent at boot (fail-safe) | ☐ ☐ | Warning logged; button works |
+| P5: Battery voltage accuracy vs multimeter | ☐ ☐ | Multimeter _____ V / STATUS _____ V |
+| P6: Low-battery warning below 3.60 V | ☐ ☐ | `[BAT] LOW BATTERY` |
+| P7: Serial config persists across reboot (NVS) | ☐ ☐ | SETPHONE / SETTHRESH |
+| P8: Cancel → re-trigger after cooldown | ☐ ☐ | Second alert works |
+| P9: Cancel ignored after 15 s timeout | ☐ ☐ | SMS still sends |
 
 #### 19.7 Documentation Checklist
 
@@ -891,6 +1024,7 @@ date for each; never mark a box PASS without a real observation.
 | D8 | FIRMWARE.md | ☐ | ☐ |
 | D9 | TESTING.md | ☐ | ☐ |
 | D10 | TROUBLESHOOTING.md | ☐ | ☐ |
+| D11 | VALIDATION-REPORT.md | ☐ | ☐ |
 
 #### 19.8 Calibration Data Record
 
@@ -908,6 +1042,9 @@ date for each; never mark a box PASS without a real observation.
 | **Controlled Impact (avg)** | | | | |
 
 **Final IMPACT_THRESHOLD_G = _______ g** (max_normal + 0.5g margin)
+
+Store the calibrated threshold with `SETTHRESH <g>` (saved to NVS) or update
+`IMPACT_THRESHOLD_G` in config.h; record the resulting value above.
 
 #### 19.9 Known Issues / Deviations
 
@@ -939,23 +1076,31 @@ ________________________________________________________________
 | ESP32 GPIO (SDA/SCL) | 21 / 22 | config.h |
 | ESP32 GPIO (UART2 RX/TX) | 16 / 17 | config.h |
 | ESP32 GPIO (Green/Red/Buzzer) | 18 / 19 / 25 | config.h |
-| IMPACT_THRESHOLD_G | _______ g | config.h (calibrated) |
+| ESP32 GPIO (Cancel Button) | 4 (INPUT_PULLUP, active LOW) | config.h |
+| ESP32 GPIO (Battery ADC) | 34 (ADC1_CH6, input-only) | config.h |
+| I²C Voice Module Address | 0x30 (shared bus) | config.h |
+| IMPACT_THRESHOLD_G | _______ g (default 2.5 g) | NVS `SETTHRESH` / config.h |
 | IMPACT_PERSISTENCE | 3 samples | config.h |
 | IMPACT_COOLDOWN_MS | 3000 ms | config.h |
 | CONFIRMATION_WINDOW_MS | 15000 ms | config.h |
 | GPS_TIMEOUT_MS | 30000 ms | config.h |
-| EMS_PHONE_NUMBER | +63__________ | config.h |
+| BUTTON_DEBOUNCE_MS | 50 ms | config.h |
+| VOICE_POLL_MS | 100 ms | config.h |
+| BATTERY_DIVIDER_RATIO | 2.0 (100k/100k) | config.h |
+| BATTERY_WARN_MV | 3600 mV | config.h |
+| EMS Phone Number | `SETPHONE` (NVS) / `EMS_PHONE_NUMBER` | config.h |
 | Boost Converter Output | 5.00 V | Measured |
 | Battery Pack (1S2P) | 3.7V / 4000mAh | BOM |
 | SIM808 Supply | 3.5-4.2 V | Direct from battery |
 
 #### 19.12 First Test to Perform After Assembly
 
-**Electrical Tests (E1-E11)** (Section 9.2) before any firmware upload.
+**Electrical Tests (E1–E11)** (Section 9.2) before any firmware upload, then the
+Phase 2 checks (P11–P12, W25–W34, S18–S24, P1–P9).
 
 **Then:** follow the calibration procedure (TESTING.md §9.5) using the serial monitor → Record stationary data → Verify magnitude ≈ 1.0 g and dynamic ≈ 0.0 g at rest (self-test passes).
 
-**Then:** Upload full firmware → Open serial monitor → Power on → Verify state sequence: BOOT → SELF_TEST → MONITORING → Green LED ON.
+**Then:** Upload full firmware v2.0 → Open serial monitor at 115200 baud → Power on → Verify state sequence: BOOT → SELF_TEST → MONITORING → Green LED ON; run `STATUS` and configure `SETPHONE` / `SETTHRESH`; test button and voice cancellation, battery reading, and low-battery warning before running the T/P test matrix.
 
 ---
 

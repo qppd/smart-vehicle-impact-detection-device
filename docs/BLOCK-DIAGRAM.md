@@ -9,14 +9,21 @@
 graph TB
     subgraph SENSOR["SENSOR"]
         MPU6050["MPU6050<br/>Accelerometer + Gyroscope"]
+        BATMON["Battery Monitor<br/>100k/100k Divider → GPIO34"]
     end
 
     subgraph MCU["MCU"]
         ESP32["ESP32 38-pin Development Board with Terminal Block<br/>Main MCU"]
     end
 
+    subgraph INPUTS["PHASE 2 INPUTS"]
+        BTN["Cancel Push Button<br/>GPIO4"]
+        VOICE["I2C Voice Module<br/>0x30"]
+    end
+
     subgraph COMM["COMMUNICATION"]
         SIM808["SIM808 Module<br/>GSM + GPS"]
+        USB["USB Serial Console<br/>115200 baud"]
     end
 
     subgraph PERIPH["PERIPHERALS"]
@@ -32,8 +39,12 @@ graph TB
         CAP["1000µF 25V Capacitor<br/>(Decoupling)"]
     end
 
-    MPU6050 -- "I²C" --> ESP32
+    MPU6050 -- "I²C 0x68" --> ESP32
+    VOICE -- "I²C 0x30" --> ESP32
+    BTN -- "GPIO4 (active LOW)" --> ESP32
+    BATMON -- "ADC1_CH6" --> ESP32
     ESP32 -- "UART2" --> SIM808
+    ESP32 -- "USB serial" --> USB
     SIM808 -- "GSM SMS" --> PHONE["Recipient phone"]
     ESP32 --> GREEN
     ESP32 --> RED
@@ -59,14 +70,18 @@ graph TB
     ESP32["ESP32 VIN<br/>5V"]
     SIM808["SIM808<br/>BAT+"]
     CAP["1000µF 25V Capacitor<br/>(Decoupling)"]
+    DIV["Battery Divider<br/>100k / 100k + 100nF"]
+    ADC["ESP32 GPIO34<br/>ADC1_CH6"]
 
     BAT --> SW
     SW --> SIM808
     SW --> TP4056
+    SW --> DIV
     TP4056 --> BOOST
     BOOST --> ESP32
     BAT --> CAP
     CAP --> SIM808
+    DIV --> ADC
     TP4056 -. "USB-C Charging<br/>(switch ON to charge)" .-> BAT
 ```
 
@@ -78,6 +93,7 @@ graph TB
 flowchart LR
     subgraph MONITOR["MONITORING"]
         MPU["MPU6050"]
+        BAT["Battery Monitor<br/>1 s sampling"]
     end
 
     subgraph DETECT["IMPACT DETECTION"]
@@ -86,6 +102,7 @@ flowchart LR
 
     subgraph CONFIRM["CONFIRMATION WINDOW"]
         COUNTDOWN["15s Countdown"]
+        CANCEL{"Cancel Inputs<br/>Button or Voice"}
     end
 
     subgraph GPSACQ["GPS ACQUISITION"]
@@ -102,9 +119,12 @@ flowchart LR
 
     MPU --> IMPACT
     IMPACT --> COUNTDOWN
-    COUNTDOWN --> GPSACQ
+    COUNTDOWN --> CANCEL
+    CANCEL -->|"YES"| MONITOR
+    CANCEL -->|"NO (15 s timeout)"| GPSACQ
     GPSACQ --> SEND
     SEND --> ALERT
+    BAT -. "LOW BATTERY log" .-> ALERT
 ```
 
 ---
@@ -114,18 +134,24 @@ flowchart LR
 ```mermaid
 graph TB
     ESP32["ESP32 GPIO"]
-    I2C["I²C"]
+    I2C["I²C Bus"]
     UART["UART2"]
+    ADC["ADC1"]
 
-    I2C -- "SDA/SCL<br/>GPIO21/22" --> MPU6050["MPU6050"]
+    I2C -- "SDA/SCL<br/>GPIO21/22" --> MPU6050["MPU6050<br/>0x68"]
+    I2C -- "SDA/SCL<br/>GPIO21/22" --> VOICE["Voice Module<br/>0x30"]
     UART -- "TXD/RXD<br/>GPIO16/17" --> SIM808["SIM808"]
     ESP32 -- "GPIO18" --> GREEN["Green LED"]
     ESP32 -- "GPIO19" --> RED["Red LED"]
     ESP32 -- "GPIO25" --> BUZZ["Buzzer"]
+    ESP32 -- "GPIO4 (INPUT_PULLUP)" --> BTN["Cancel Push Button"]
+    ADC -- "GPIO34" --> DIV["Battery Divider"]
+    ESP32 -- "USB (UART0)" --> CONSOLE["Serial Console"]
 
     subgraph NOTES["NOTES"]
         VMCU["VMCU = 3.3V"]
         BAUD["UART2 @ 115200 bps"]
+        ADDR["I2C: 0x68 MPU6050, 0x30 Voice"]
     end
 ```
 
@@ -143,6 +169,7 @@ graph TB
         GLED["Green LED"]
         RLED["Red LED"]
         BZZ["Buzzer"]
+        CANCELBTN["Cancel Push Button"]
         SW["Power Switch"]
         USB1["USB-C ESP32"]
     end
@@ -151,6 +178,8 @@ graph TB
         ESP32["ESP32"]
         SIM808["SIM808"]
         MPU6050["MPU6050"]
+        VOICE["I2C Voice Module"]
+        DIV["Battery Divider"]
         BOOST["Boost Converter"]
         TP4056["TP4056"]
         BAT["Battery Pack"]
@@ -170,34 +199,36 @@ graph TB
     CAP --> SIM808
     BAT --> BOOST
     BAT --> TP4056
+    BAT --> DIV
+    DIV --> ESP32
     BOOST --> ESP32
     ESP32 --> MPU6050
+    ESP32 --> VOICE
     ESP32 --> SIM808
+    CANCELBTN --> ESP32
 ```
 
 ---
 
-### 4.6 Phase 2 Extension Block Diagram
+### 4.6 Phase 2 Cancellation & Monitoring Logic
 
 ```mermaid
 graph TB
-    PHASE1["Phase 1: Core"]
-    BUTTON["Push Button<br/>GPIO4"]
-    VOICE["Voice Module<br/>I²C 0x30"]
-    ADC["Battery Monitor<br/>Voltage Divider"]
+    PHASE2["Phase 2 Integrated Features"]
 
-    PHASE1 --> BUTTON
-    PHASE1 --> VOICE
-    PHASE1 --> ADC
+    PHASE2 --> BUTTON["Push Button<br/>GPIO4 — 50 ms debounce"]
+    PHASE2 --> VOICEB["Voice Module<br/>I²C 0x30 — 100 ms poll"]
+    PHASE2 --> ADC["Battery Monitor<br/>GPIO34 — 1 s sample"]
+    PHASE2 --> CFG["Serial Console<br/>SETPHONE / SETTHRESH / STATUS"]
 
     subgraph CONFIRM["CONFIRMATION WINDOW"]
         CHECK_CANCEL{"Cancel?"}
     end
 
     BUTTON --> CHECK_CANCEL
-    VOICE --> CHECK_CANCEL
-    CHECK_CANCEL -->|YES| RESET["RESET → MONITORING"]
-    CHECK_CANCEL -->|NO| GPS["GPS ACQUISITION"]
+    VOICEB --> CHECK_CANCEL
+    CHECK_CANCEL -->|"YES"| RESET["RESET → MONITORING<br/>(fresh 3 s cooldown)"]
+    CHECK_CANCEL -->|"NO"| GPS["GPS ACQUISITION"]
 ```
 
 ---
@@ -207,6 +238,6 @@ graph TB
 - Clear state machine with 9 states
 - Modular architecture (sensor, communication, peripheral modules)
 - millis()-based state timing (blocking waits only in AT/beep helpers)
-- Configurable parameters in config.h
+- Configurable parameters in config.h, plus NVS runtime settings
 - Fault tolerance for sensor/communication failures
-- Phase 2 extension points documented
+- Phase 2 cancellation, battery monitoring, and runtime configuration integrated

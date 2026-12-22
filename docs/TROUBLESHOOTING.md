@@ -27,6 +27,8 @@ flowchart TD
     
     BAT_HOT["Battery hot"] --> STOP["Stop use immediately"]
     BAT_HOT --> CHECK_TP4056["Check TP4056"]
+
+    LOWBAT["Low battery warning on serial"] --> CHG["Charge pack at ≥ 3.7 V; check divider/ADC"]
 ```
 
 | Symptom | Possible Cause | Solution |
@@ -38,8 +40,10 @@ flowchart TD
 | TP4056 not charging | **Main switch is OFF (TP4056 B+ sits after the switch)**, charge-only USB cable, faulty board, **car charger not outputting 5V / wrong variant (must be `C103 TYPE-C`) or ignition-switched 12V socket is off** | Turn the switch ON while charging; use a proper USB-C data+power cable; for in-vehicle charging plug the HBK C103 car charger into a live accessory socket and confirm 5V at the TP4056 |
 | Boost output = 0 V from a 3.7 V pack | Boost module minimum input (XL6009E1: 3.6 V) or module defective | Verify module datasheet/startup voltage; test with a bench supply ≥4 V |
 | ESP32 browns out when SMS sends | Pack sag below ~3.6 V or 1000 µF missing at SIM808 | Charge pack, verify capacitor at SIM808 BAT+/BAT− (18 AWG, short leads) |
-| Battery drains overnight | Parasitic drain, short circuit | Disconnect loads, check with multimeter |
+| Battery drains overnight | Parasitic drain, short circuit | Disconnect loads, check with multimeter. Note: battery divider on switched rail draws ~21 µA only when SW1 is ON |
 | Battery hot | Internal short, overcharge | Stop use immediately, check TP4056 |
+| `[BAT] LOW BATTERY` printed below 3.60 V | Pack genuinely low (normal when discharging) | Recharge pack (≥3.7 V resting); if pack measures >3.7 V with multimeter, see §10.9 battery-monitor troubleshooting |
+| `[BAT] Pack voltage` reads 0.00 V with switch ON | Divider open, wrong tap point, GPIO34 wiring, or R2 short | Check R1/R2 100 kΩ, 100 nF, tap after SW1, GPIO34 continuity; measure midpoint ≤2.1 V |
 
 ---
 
@@ -72,8 +76,9 @@ flowchart TD
 | Data stuck at one value | Sensor frozen | Power cycle, re-init |
 | Values jump wildly | Noise, ground loop, short cable | Use shorter wires, add filter |
 | Z-axis reads ~0g | Sensor tilted or broken | Verify orientation, check connections |
-| Impact not detected | Threshold too high | Calibrate with real vehicle data |
-| False positives on bumps | Threshold too low | Increase threshold |
+| MPU6050 fails after adding voice module | Shared I²C bus pulled down/wrong wiring, address conflict, excessive pull-ups | Disconnect voice module to isolate; verify SDA/SCL not swapped, voice at 0x30, total pull-up ≥ ~1.0 kΩ |
+| Impact not detected | Threshold too high | Calibrate with real vehicle data; check `[CFG] Impact threshold` / `STATUS`; lower with `SETTHRESH` if justified |
+| False positives on bumps | Threshold too low | Increase threshold (calibrate; `SETTHRESH`) |
 
 ---
 
@@ -95,6 +100,7 @@ flowchart TD
     GPS_NO["GPS no fix"] --> ANT["Check antenna/sky view"]
     
     SMS_NO["SMS not sent"] --> CHECK_NET["Check network/SIM balance"]
+    SMS_NO --> CHECK_NUM["Check EMS number configured"]
 ```
 
 | Symptom | Possible Cause | Solution |
@@ -108,7 +114,8 @@ flowchart TD
 | GPS no fix | No sky view, antenna disconnected | Move outside, check antenna |
 | GPS cold start >30s | First time or cold | Wait 1-2 minutes for first fix |
 | SMS not sent | No network, SIM balance | Check signal, check account |
-| SMS sent but no receive | Number format wrong | Use international format (+63...) |
+| `[SMS] EMS number not configured/invalid — skipping SMS` | No phone saved and compiled default empty, or malformed number | Send `SETPHONE +63XXXXXXXXXX` (leading `+`, 8–15 digits), confirm with `STATUS`; number masked as `+63******1234` |
+| SMS sent but no receive | Number format wrong | Use international format (+63...) with `SETPHONE`; verify with `STATUS` |
 | SIM808 unresponsive | Power brownout | Check battery voltage under load |
 
 ---
@@ -122,6 +129,8 @@ flowchart TD
 | Buzzer silent | Wrong type (active vs passive), wrong pin | Verify buzzer type, drive method |
 | Buzzer always on | GPIO stuck high, code issue | Check GPIO state, code logic |
 | Buzzer beeping randomly | Interrupt noise, code bug | Add debounce, check ISR |
+| Red LED stays on / green LED off during countdown | Cancel input not triggered or still in confirmation state | Check serial for `[CONFIRM]` lines; check button not shorted, voice module not sending cancel ID |
+| Red LED remains on after cancel | SW2 stuck LOW (re-trigger) or firmware old version | Release/check SW2, verify firmware v2.0 compile and flash |
 
 ---
 
@@ -149,7 +158,7 @@ flowchart TD
 |---------|----------------|----------|
 | Boots but no monitoring (red LED fast-blink) | MPU6050/SIM808 init failure or self-test failed (device moved during boot calibration) | Read the serial log: `[BOOT] ... FAILED` / `[SELF_TEST] Sensor reading abnormal`; hold the device still during power-on and reset |
 | Green LED never turns on | Never reached MONITORING (see above) or GPIO18 wiring | Check serial, then wiring |
-| Impact detected but no SMS | GPS timeout, SIM808 issue | Verify GPS fix, check AT commands |
+| Impact detected but no SMS | GPS timeout, SIM808 issue, or EMS number not configured | Verify GPS fix, check AT commands, verify `STATUS` shows configured number |
 | SMS sent with wrong location | GPS data stale or wrong parsing | Update GPS acquisition logic |
 | Countdown not timing correctly | millis() overflow or wrong math | Use unsigned long math carefully |
 | System hangs | Blocking delay in main loop | Replace delay() with millis() |
@@ -158,6 +167,8 @@ flowchart TD
 | Intermittent reset | Loose connection, noise | Check all solder joints and wiring |
 | LEDs flicker randomly | Power noise, ground loop | Add decoupling caps, check grounds |
 | SIM808 TX corrupt | Baud rate mismatch | Verify baud rate (115200) |
+| Serial console commands do nothing | Wrong baud/line ending, firmware v1.0 | Use 115200 baud with Newline line ending (not CR-only), verify Phase 2 v2.0 banner, type `HELP` |
+| Saved phone/threshold resets after reboot | NVS open/save failure, wrong partition, erased flash | Check `[CFG]` serial logs; verify normal NVS partition; re-run `SETPHONE`/`SETTHRESH` and confirm `STATUS` after power cycle |
 
 ---
 
@@ -167,12 +178,45 @@ When troubleshooting, monitor the serial output (115200 baud):
 
 ```
 === Vehicle Impact Detection System ===
-Phase 1 Firmware v1.0
+Phase 2 Firmware v2.0
+[BOOT] Voice module detected (I2C 0x30)        <-- or "not found — voice cancel disabled (button active)"
+[CFG] EMS number loaded: +63******1234          <-- or "EMS number not configured — use SETPHONE ..."
+[CFG] Impact threshold: 2.50 g
 [BOOT] Initializing hardware...
+[MPU6050] WHO_AM_I: 0x68
 [BOOT] MPU6050 OK
+[CALIB] Offsets: X=... Y=... Z=... g
+[SIM808] Initializing...
 [BOOT] SIM808 OK
+[BOOT] GPS powered on — first fix may take up to ~30 s
+[BAT] Pack voltage: 3.95 V
 [SELF_TEST] Sensors OK
-[STATE] MONITORING
+[STATE] 2                                      (2 = MONITORING, green LED ON)
+```
+
+**Cancellation logs:**
+```
+[CONFIRM] 14 s remaining
+...
+[CONFIRMATION] Cancelled by push button
+[STATE] 2
+```
+or
+```
+[CONFIRMATION] Cancelled by voice command
+```
+or on timeout:
+```
+[CONFIRMATION] Window expired, proceeding to emergency
+```
+
+**Configuration console examples:**
+```
+HELP
+STATUS
+SETPHONE +639171234567
+SETTHRESH 2.8
+CLEARPHONE
 ```
 
 **If you see ERROR states:**
@@ -189,25 +233,33 @@ flowchart TD
     M1["Wrong VMCU setting"] --> FIX1["Set VMCU=3.3V"]
     M2["No pull-up resistors on I²C"] --> FIX2["Add 4.7kΩ pull-ups"]
     M3["Boost output not verified"] --> FIX3["Measure output before ESP32"]
-    M4["Hard-coded EMS_PHONE_NUMBER"] --> FIX4["Configure in config.h"]
+    M4["Hard-coded EMS_PHONE_NUMBER"] --> FIX4["Configure via SETPHONE / config.h"]
     M5["Ignoring Li-Po safety"] --> FIX5["Follow battery safety"]
     M6["TP4056 used as 5V regulator"] --> FIX6["TP4056 is charger only"]
     M7["GPS antenna enclosed in metal"] --> FIX7["Clear sky view"]
     M8["GSM antenna near battery"] --> FIX8["Away from battery"]
     M9["No common ground"] --> FIX9["Single-point ground"]
     M10["Using delay() instead of millis()"] --> FIX10["Replace with millis()"]
+    M11["Battery divider wired to battery before switch"] --> FIX11["Tap switched rail after SW1"]
+    M12["GPIO34 connected to 5V/battery rail"] --> FIX12["Use 100k/100k divider; max 2.1V at pin"]
+    M13["Voice module 5V logic on ESP32"] --> FIX13["Use 3.3V logic / level shifter"]
+    M14["Wrong I²C address/register for voice module"] --> FIX14["Verify datasheet; adapt VOICE_* defines"]
 ```
 
 1. **Wrong VMCU setting** → SIM808 UART logic mismatch with ESP32
-2. **No pull-up resistors on I²C** → MPU6050 not detected
+2. **No pull-up resistors on I²C** → MPU6050 not detected (check total pull-up with voice module fitted)
 3. **Boost output not verified** → ESP32 damaged by over/under voltage
-4. **Hard-coded EMS_PHONE_NUMBER** → Need to configure before use
+4. **Hard-coded EMS_PHONE_NUMBER** → Configure with `SETPHONE` (NVS) or config.h default
 5. **Ignoring Li-Po safety** → Fire hazard
 6. **TP4056 used as 5V regulator** → Incorrect, may damage components
 7. **GPS antenna enclosed in metal** → No fix
 8. **GSM antenna near battery** → Poor signal
 9. **No common ground** → Intermittent issues
 10. **Using delay() instead of millis()** → System freezes
+11. **Battery divider tapped before switch** → Small constant drain when off; tap after SW1
+12. **GPIO34 connected directly to battery or 5V** → Damages input-only ADC pin; use divider
+13. **Voice module powered/leveled at 5V** → Damages ESP32 GPIO21/22; verify 3.3V
+14. **Assuming voice module register map** → Verify address 0x30 / register 0x00 / cancel ID 0x01 and adapt firmware
 
 ---
 
@@ -226,11 +278,15 @@ flowchart TD
     DIAG --> SMS["Send test SMS, recipient receives?"]
     DIAG --> IMPACT["Shake sensor, see data on serial?"]
     DIAG --> COUNT["15s timer counts down correctly?"]
+    DIAG --> BTN["SW2 changes GPIO4 HIGH→LOW?"]
+    DIAG --> VOICE["I2C 0x30 responds + boot log detected?"]
+    DIAG --> VBAT["GPIO34 = pack/2; STATUS matches?"]
+    DIAG --> CFG["SETPHONE/SETTHRESH persist after reboot?"]
     DIAG --> RESET["Power cycle returns to monitoring?"]
 ```
 
 | Check | How |
-|-------|------|
+|-------|-----|
 | Power on | Serial output starts? |
 | MPU6050 | WHO_AM_I = 0x68? |
 | SIM808 | AT returns OK? |
@@ -241,12 +297,57 @@ flowchart TD
 | SMS | Send test SMS, recipient receives? |
 | Impact detection | Shake sensor, see data on serial? |
 | Countdown | 15s timer counts down correctly? |
+| Push button | GPIO4 idles ≈3.3 V, pressed ≈0 V; press during countdown cancels |
+| Voice module | I²C scanner shows 0x30; boot log `[BOOT] Voice module detected`; keyword cancels |
+| Battery monitor | GPIO34 ≈ pack/2 (≤2.1 V); boot/`STATUS` reading compares with multimeter |
+| Serial config | `SETPHONE`/`SETTHRESH` accepted, masked in `STATUS`, persist across reboot |
 | Reset | Power cycle returns to monitoring? |
 
 ---
 
 ### 10.9 Phase 2 Troubleshooting
 
-- Push button not interrupting countdown → Check GPIO interrupt config
-- Voice command not recognized → Check external module, UART bridge
-- Module conflicts → Verify UART/I²C bus sharing
+#### Push button not cancelling
+- Confirm SW2 is wired GPIO4 → GND (normally-open); check continuity when pressed
+- Confirm GPIO4 reads ≈3.3 V released and ≈0 V pressed (internal pull-up)
+- Press must be stable for ≥ 50 ms; check serial for `[CONFIRMATION] Cancelled by push button`
+- Inputs are ignored after the 15 s window — test during countdown only
+- If button is stuck/shorted LOW, entering the window will cancel immediately (F12)
+
+#### Unintended cancellation right when window starts
+- SW2 shorted to GND or defective (stuck closed)
+- Voice module returns `0x01` persistently — check module configuration/result register; it must only return cancel ID after the keyword
+- Noise on long button leads — add 100 nF across SW2, shorten wiring
+
+#### Voice command not recognized / module not detected
+- Check boot log: `[BOOT] Voice module detected (I2C 0x30)` vs `not found — voice cancel disabled`
+- Run I²C scanner: both 0x68 (MPU6050) and 0x30 (voice) should appear; if neither appears, check shared SDA/SCL and pull-ups
+- Verify module power is 3.3 V and logic is 3.3 V-compatible (level shifter if 5 V-only)
+- Confirm the cancel keyword is trained/configured in the module and mapped to command ID `0x01`
+- If the module's register map differs, adapt `VOICE_I2C_ADDR`, `VOICE_REG_RESULT`, `VOICE_CMD_CANCEL` or `readVoiceCommand()` and reflash
+- Module absent is non-fatal; the push button should still cancel
+
+#### Battery reading wrong / 0 V / always LOW
+- Divider must tap **switched rail after SW1**; with switch OFF the reading is 0 V by design
+- Verify R1 = 100 kΩ (rail → GPIO34), R2 = 100 kΩ (GPIO34 → GND), C1 = 100 nF (GPIO34 → GND)
+- Measure GPIO34 vs GND: should equal pack voltage / 2 and never exceed 2.1 V at 4.2 V pack
+- Confirm wiring to GPIO34 (input-only ADC1_CH6), not another pin
+- Compare boot `[BAT]`/`STATUS` with multimeter; adjust `BATTERY_DIVIDER_RATIO` if resistor tolerance causes a consistent offset
+
+#### Serial configuration commands not working
+- Serial Monitor must be **115200 baud** with **Newline** line ending; commands are line-based
+- Banner should read `Phase 2 Firmware v2.0`; reflash if v1.0
+- Type `HELP`; command names are case-insensitive but arguments (phone) require `+` and digits only
+- Phone format: `+` followed by 8–15 digits (e.g., `SETPHONE +639171234567`); printed masked (`+63******4567`)
+- Threshold range: 0.5–12.0 g via `SETTHRESH 2.5`
+- If saved values do not persist, check serial `[CFG]` messages and NVS partition; normal application upload preserves NVS
+
+#### SMS skipped / `[SMS] EMS number not configured/invalid`
+- Configure recipient with `SETPHONE +63XXXXXXXXXX` and confirm `STATUS` shows `EMS number: +63******....`
+- Alternative: set `EMS_PHONE_NUMBER` default in config.h and reflash
+- Note: with a missing/invalid number the firmware still enters EMERGENCY after GPS; only SMS is skipped (F16)
+
+#### Shared I²C bus issues after adding voice module
+- Total pull-up on SDA/SCL must stay ≥ ~1.0 kΩ; remove external 4.7 kΩ if both breakouts already have onboard pull-ups
+- Check for swapped SDA/SCL or a module powered from 5 V pulling lines high
+- Disconnect voice module to confirm MPU6050 alone still passes `WHO_AM_I: 0x68`
