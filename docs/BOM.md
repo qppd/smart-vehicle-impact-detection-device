@@ -14,7 +14,7 @@
 | 5 | Grove LED — Red | 1 | Module form factor | Emergency status | [Lazada - Grove LED](https://www.lazada.com.ph/products/grove-blue-red-green-purple-led-arduino-raspberry-pi-compatible-i1932813041-s8305193829.html) |
 | 6 | Li-Po Battery 3.7V 2000 mAh | 2 | **PARALLEL / 1S2P** | Nominal 3.7V, Full 4.2V, ~4000 mAh | [Lazada - PKCELL Li-Po](https://www.lazada.com.ph/products/pkcell-lithium-ion-polymer-battery-37v-500mah-2000mah-dashcamwireless-keyboard-battery-i315312163-s17644383464.html) |
 | 7 | TP4056 USB-C Charger | 1 | 5V input, ~1A charge, protection circuit | **Charger only, NOT 5V regulator** | [Lazada - TP4056](https://www.lazada.com.ph/products/type-c-micro-usb-5v-1a-18650-tp4056-lithium-battery-charger-module-charging-board-with-protection-i109875975-s12903019466.html) |
-| 8 | Boost Converter | 1 | XL6009E1 / LM2577-type | Boost 3.7V → 5.0V for ESP32 VIN | [Lazada - Boost Converter](https://www.lazada.com.ph/products/pdp-i127879529-s137115635.html) |
+| 8 | Boost Converter | 1 | XL6009E1 / LM2577-type | Boost 3.7V → 5.0V for ESP32 VIN + VC-02 voice kit 5 V rail | [Lazada - Boost Converter](https://www.lazada.com.ph/products/pdp-i127879529-s137115635.html) |
 | 9 | Buzzer | 1 | Active/passive TBD | Audible warning | [Lazada - Buzzer](https://www.lazada.com.ph/products/pdp-i3474748260-s17874906532.html) |
 | 10 | Miniature Rocker Switch | 1 | ON-OFF, main power | Switch main positive supply | [Lazada - Rocker Switch](https://www.lazada.com.ph/products/pdp-i3015510213-s14819033850.html) |
 | 11 | Tinned Copper Wire | 1 spool | Multiple AWG options | Power + signal wiring | [Lazada - Tinned Wire](https://www.lazada.com.ph/products/model-1007-18awg-20awg-22-awg-24awg-tinned-copper-wire-5-color-spool-i3154761672-s16587708998.html) |
@@ -28,14 +28,18 @@
 | 19 | Heat-shrink / Electrical Tape | 1 | — | Insulating the parallel pack joints (SETUP.md Step 1) | (Consumable) |
 | 20 | HBK Travel Car Charger — **C103 USB-C variant** | 1 | 12/24V accessory socket → **5V output on USB Type-C**, dual USB output | **Charging source for the TP4056**: its Type-C output connects directly to the **TP4056 Type-C port**. **Order variant `C103 TYPE-C`** (not C102 / micro-V8 / iOS) | [Lazada - HBK Car Charger C103 USB-C](https://www.lazada.com.ph/products/hbk-travel-car-charger-c102-c103-dual-usb-output-for-andriod-micro-v8-and-type-c-ios-onhand-sale-i4112106562-s133615824176.html) |
 | 21 | Momentary Push Button (SW2, normally-open, panel-mount) | 1 | Active LOW to GND; 8 mm panel hole (verify switch body) | **Phase 2** — cancel during 15 s window (GPIO4, internal pull-up) | (User supplied — no Lazada link captured) |
-| 22 | I²C Voice Recognition Module | 1 | 3.3 V-compatible logic; I²C address **0x30**; result-register read protocol (model TBD) | **Phase 2** — voice keyword cancellation. Exact module/protocol **NEED USER INPUT**; adapt `VOICE_*` defines in firmware | (User supplied — no Lazada link captured) |
+| 22 | Ai-Thinker **VC-02-Kit** Offline Voice Recognition Development Board | 1 | US516P6; up to 150 command words / 10 wake words; 2 MB flash; **UART1 115200 8N1, 3.3 V logic**; **5 V (4.5–5.3 V) supply, >500 mA**; CH340C USB; kit size 42.2 × 35.6 mm; listing variant 2 MB **CN** (Chinese factory firmware) | **Phase 2** — offline voice keyword cancellation over UART1 (VC-02 TX1 → ESP32 GPIO32; 5-byte frame `5A <cmd> 00 00 <xor>`; cancel ID `0x01`). Flash English/custom firmware for an English keyword. Microphone needed; 8 Ω 2 W speaker only if spoken prompts are wanted | [Shopee PH - VC-02 Kit (2MB, CN)](https://shopee.ph/VC-02-Kit-AI-Intelligent-Offline-Voice-Recognition-Control-Module-Development-Board-i.988758167.29405236517) |
 | 23 | Resistor 100 kΩ, 1% ¼W | 2 | R1/R2 battery-monitor divider | **Phase 2** — switched rail → GPIO34, ratio 2.0 (max 2.1 V at pin) | (Standard part) |
-| 24 | Ceramic Capacitor 100 nF (0.1 µF) | 2 | 16 V+ | **Phase 2** — 1× ADC filter at GPIO34 to GND; 1× optional button debounce across SW2 | (Standard part) |
+| 24 | Ceramic Capacitor 100 nF (0.1 µF) | 3 | 16 V+ | **Phase 2** — 1× ADC filter at GPIO34 to GND; 1× VC-02 VCC–GND decoupling; 1× optional button debounce across SW2 | (Standard part) |
 
-**Phase 2 additions (items 21–24)** complete the previously deferred
-push-button cancellation, voice cancellation, battery monitoring, and enable the
-runtime serial console (`SETPHONE`, `SETTHRESH`, `STATUS`). Items 21–24 have no
-captured Lazada links; source equivalents locally and verify specs before build.
+**Phase 2 additions (items 21–24)** complete the push-button cancellation,
+VC-02 voice cancellation, battery monitoring, and enable the runtime serial
+console (`SETPHONE`, `SETTHRESH`, `STATUS`). **Item 22** uses the user-supplied
+[Shopee PH VC-02-Kit listing](https://shopee.ph/VC-02-Kit-AI-Intelligent-Offline-Voice-Recognition-Control-Module-Development-Board-i.988758167.29405236517)
+(availability not independently verified). Items 21, 23, and 24 have no captured
+Lazada/Shopee links; source equivalents locally and verify specs before build.
+The VC-02 listing's `CN` variant ships with Chinese factory firmware — see the
+VC-02 notes in §2.2 and `FIRMWARE.md` §8.4 before buying.
 
 **Not listed here:** enclosure mounting hardware (standoffs, screws, cable
 glands, sealant, Velcro) is itemized separately in **SETUP.md §14.18**.
@@ -147,10 +151,14 @@ a link is dead.
   (TI). *A Li-Po runs 3.0–4.2V, so operation below ~3.6V is NOT guaranteed*
   — verify your actual module starts and regulates down to 3.5V, otherwise use a
   boost rated for ≥3V input (e.g. MT3608, 2–24V). **NEED USER INPUT / measure.**
-- **Output:** Adjustable, target 5.0V for ESP32 VIN
-- **Current:** Up to 3-4A (XL6009) / ~2A (LM2577) — **TBD: verify module rating**
+- **Output:** Adjustable, target 5.0V for ESP32 VIN + VC-02-Kit 5 V supply
+- **Current:** Up to 3-4A (XL6009) / ~2A (LM2577) — **TBD: verify module rating**.
+  The VC-02-Kit datasheet specifies a **5 V supply capable of >500 mA** (measured
+  active average 115.1 mA, max 232 mA with mic/speaker) and recommends DC-DC
+  ripple ≤50 mV; verify the 5 V rail stays in spec while the ESP32 and VC-02
+  operate together
 - **Adjustment:** Multi-turn potentiometer
-- **⚠️ MUST measure output before connecting ESP32**
+- **⚠️ MUST measure output before connecting ESP32 or VC-02**
 
 #### Buzzer
 - **Type:** Active (built-in oscillator) or Passive (needs PWM) — **TBD: verify**
@@ -180,20 +188,69 @@ a link is dead.
 - **Behavior:** Stable press during `CONFIRMATION_WINDOW` cancels the alert and
   returns to MONITORING; ignored outside the window
 
-##### I²C Voice Recognition Module
-- **Interface:** I²C, 7-bit address **0x30** (default assumed; shared GPIO21/22)
-- **Logic/power:** 3.3 V — **ESP32 inputs are NOT 5 V tolerant**; if the module
-  is 5 V-only, add a bidirectional level shifter and do not power its I/O from 5 V
-- **Protocol assumed by firmware:** write result-register address `0x00`, then
-  read 1 byte; `0x00` = no command, `0x01` = cancel keyword
-- **⚠️ Model/protocol TBD — NEED USER INPUT:** the firmware isolates the module
-  behind `VOICE_I2C_ADDR`, `VOICE_REG_RESULT`, and `VOICE_CMD_CANCEL`; verify the
-  actual module's datasheet and adapt those defines / `readVoiceCommand()` if
-  its register map or keyword ID differs
-- **Fail-safe:** module is probed at boot; if absent, a warning is logged and
-  voice cancel is disabled while the push button still works
-- **Pull-ups:** check whether the module has onboard pull-ups — total bus
-  pull-up must stay ≥ ~1.0 kΩ (MPU6050 breakout typically already fits 2.2–4.7 kΩ)
+##### Ai-Thinker VC-02-Kit Offline Voice Recognition Development Board
+*Source: [Shopee PH listing](https://shopee.ph/VC-02-Kit-AI-Intelligent-Offline-Voice-Recognition-Control-Module-Development-Board-i.988758167.29405236517)
+(user supplied; variant shown: 150 command entries, Flash 2 MB, **CN**);
+[VC-02 Specification V1.0.2](https://aithinker-static.oss-cn-shenzhen.aliyuncs.com/docs/Public%20Document%20Center/VoiceModule/vc/Specification/VC-02_V1.0.2%20Specification-20260421.pdf);
+[VC-02-Kit Specification V1.0.0](https://aithinker-static.oss-cn-shenzhen.aliyuncs.com/docs/Public%20Document%20Center/VoiceModule/vc/Specification/VC-02-Kit_V1.0.0%20Specification-20220317.pdf).*
+
+- **Module / kit:** Ai-Thinker VC-02 (SMD-20, 18 × 17 × 3.2 mm) mounted on the
+  VC-02-Kit development board (DIP-19, 2.54 mm headers, 42.2 × 35.6 mm)
+- **Chip:** Unisound US516P6, 32-bit RISC @ 240 MHz, DSP + FPU, 242 KB SRAM,
+  **2 MB Flash**, offline recognition (no internet/cloud)
+- **Recognition capacity:** up to **150 local command words** and up to
+  10 wake words (Ai-Thinker FAQ); supported languages **Chinese and English**
+  (one language per firmware; cannot mix; no Tagalog/dialects/recording/TTS/OTA)
+- **Interface:** **UART1 at 115200 bps, 8N1, 3.3 V logic** on TX1/RX1 — used by
+  this project. Module also exposes I²C (3.3 V and 5 V-level pins), PWM, SPI,
+  ADC, DAC, GPIO, but Ai-Thinker's online voice SDK/FAQ says I²C development is
+  not supported, so the project uses UART1. Kit USB port (CH340C) is for
+  debugging/flashing.
+- **Power:** VC-02 module accepts 3.6–5 V; the **VC-02-Kit requires 5 V**
+  (4.5–5.3 V per kit electrical table) and a supply capable of **>500 mA**.
+  Datasheet measured consumption (5 V, 25 °C, with mic/speaker): active
+  (playing a reply) 56.1 mA min / 115.1 mA typ / 232 mA max; standby 55.7 /
+  56.1 / 56.6 mA; hibernation 0.6–0.7 mA. **Voice wake does not work from
+  hibernation** (standby only) → budget ~56 mA continuous when voice cancel is
+  armed. Add a local 100 nF decoupling capacitor (item 24) plus, if the 5 V
+  leads are long, a 100–470 µF bulk capacitor near VCC/GND. Do **not** power the
+  kit from the ESP32 3.3 V pin.
+- **Pins used (VC-02-Kit):**
+  - Pin 1 or 10 — VCC, 5 V from the switched/boosted 5 V rail
+  - Pin 5/9/11 — GND (common with ESP32)
+  - Pin 12 — **TX1 → ESP32 GPIO32** (UART1 RX; 3.3 V logic, direct connection)
+  - Pin 13 — RX1 ← ESP32 GPIO33 (optional; firmware does not transmit; leave
+    unconnected, and disconnect if fitted before flashing via the kit's USB)
+  - Pins 18/19 — SCL_5V/SDA_5V: **never connect to ESP32**
+- **Protocol:** UART1 sends a 5-byte frame `0x5A <cmd> <0x00> <0x00> <xor>` where
+  the checksum is the XOR of the first four bytes. Factory example: wake word
+  command `0x00` → `5A 00 00 00 5A`; cancel keyword is configured to command
+  `0x01` → `5A 01 00 00 5B`. Custom/EN firmware built on Ai-Thinker's voice
+  platform must keep this frame (or update `VOICE_CMD_CANCEL`/`readVoiceCommand()`
+  in firmware). A wake word is required before the command word.
+- **Default firmware / language:** the `CN` listing ships with **Chinese factory
+  firmware**; flash Ai-Thinker's Standard EN firmware or a custom English
+  firmware (free Ai-Thinker voice platform account; SDK compiled in Linux with
+  `./build.sh update` → `uni_app_release_update.bin` flashed with
+  `UniOneUpdateTool.exe` via kit USB; **not programmable in Arduino IDE**). The
+  module and dev-board factory firmware share the same command words; the dev
+  board adds LEDs (React/Warm/Cool) and the IOA26 wake-up button. Only one
+  language/firmware set can be active at a time.
+- **Audio:** microphone required on MIC+/MIC− (analog mic input, SNR ≥94 dB;
+  recommended mic ~−27 dB); 8 Ω 2 W speaker on SPK+/SPK− only if spoken reply
+  prompts are used. Confirm the Shopee kit includes the microphone (the kit
+  packing list in the datasheet lists 1 board per bag).
+- **Recognition:** >98% recognition rate and <100 ms recognition time
+  (manufacturer figures, not measured here); wake-up distance up to ~5 m in
+  quiet conditions (manufacturer figure; not verified in vehicle noise).
+- **Fail-safe in this project:** UART has no device-presence probe. If the
+  module is absent/powered off/muted, it simply sends no frames; the push button
+  (GPIO4) remains the guaranteed cancel input. Voice frames received outside the
+  15 s confirmation window are ignored and flushed when the window opens.
+- **⚠️ Verify before build:** flash an EN/custom firmware and confirm the cancel
+  keyword outputs `5A 01 00 00 5B` at 115200 8N1; verify 5 V rail >500 mA and
+  ≤5.3 V; confirm kit includes microphone; confirm speaker need; check UART1
+  noise/grounding in vehicle harness.
 
 ##### Battery Monitor Divider
 - **R1:** 100 kΩ (¼W, 1% preferred) from switched rail (SW1 output / SIM808 BAT+) to GPIO34
@@ -222,9 +279,9 @@ a link is dead.
 | Li-Po cell protection | Protected vs bare cells |
 | Grove LED pinout | Signal pin position |
 | Push button (SW2) | Normally-open, tactile action, fits 8 mm panel hole, panel-mount or wired |
-| Voice module | 3.3 V logic, I²C address 0x30, register map / cancel keyword ID matches firmware defines |
+| VC-02-Kit voice module | Received variant 150 commands / 2 MB flash; **flash EN or custom firmware** (CN default recognizes Chinese); cancel keyword outputs `5A 01 00 00 5B` (or matching `VOICE_CMD_CANCEL`) at UART1 115200 8N1; microphone included; 5 V rail >500 mA and ≤5.3 V; speaker 8 Ω 2 W only if voice prompts wanted |
 | Battery divider | R1/R2 = 100 kΩ (±1%), measure GPIO34 ≤ 2.1 V at 4.2 V pack, reading matches multimeter |
-| 100 nF capacitors | Placed at GPIO34–GND and (optional) across SW2 |
+| 100 nF capacitors | 3×: at GPIO34–GND, at VC-02 VCC–GND, and (optional) across SW2 |
 
 ---
 
@@ -235,4 +292,6 @@ a link is dead.
 - ADXL345
 - Telegram bot / cloud dashboard / mobile or web app
 - Database / external server
-- Speaker (the voice module provides recognition only, not audio output)
+- External audio/PA system / spoken emergency prompt integration (the VC-02
+  provides keywords for recognition only in this project; its reply audio, if
+  used, is not part of the emergency alert output — the buzzer is the audible alarm)

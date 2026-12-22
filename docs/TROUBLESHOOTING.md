@@ -40,6 +40,7 @@ flowchart TD
 | TP4056 not charging | **Main switch is OFF (TP4056 B+ sits after the switch)**, charge-only USB cable, faulty board, **car charger not outputting 5V / wrong variant (must be `C103 TYPE-C`) or ignition-switched 12V socket is off** | Turn the switch ON while charging; use a proper USB-C data+power cable; for in-vehicle charging plug the HBK C103 car charger into a live accessory socket and confirm 5V at the TP4056 |
 | Boost output = 0 V from a 3.7 V pack | Boost module minimum input (XL6009E1: 3.6 V) or module defective | Verify module datasheet/startup voltage; test with a bench supply ≥4 V |
 | ESP32 browns out when SMS sends | Pack sag below ~3.6 V or 1000 µF missing at SIM808 | Charge pack, verify capacitor at SIM808 BAT+/BAT− (18 AWG, short leads) |
+| VC-02 silent/resets or ESP32 resets when VC-02 speaks | 5 V rail below 4.5 V, >500 mA capacity exceeded, missing decoupling, or powered from ESP32 3.3 V | Measure Boost VOUT+ under load (4.5–5.3 V); confirm converter rating >500 mA; fit 100 nF at VC-02 VCC–GND (add 100–470 µF bulk for long leads); never power VC-02 from the 3.3 V pin |
 | Battery drains overnight | Parasitic drain, short circuit | Disconnect loads, check with multimeter. Note: battery divider on switched rail draws ~21 µA only when SW1 is ON |
 | Battery hot | Internal short, overcharge | Stop use immediately, check TP4056 |
 | `[BAT] LOW BATTERY` printed below 3.60 V | Pack genuinely low (normal when discharging) | Recharge pack (≥3.7 V resting); if pack measures >3.7 V with multimeter, see §10.9 battery-monitor troubleshooting |
@@ -76,7 +77,7 @@ flowchart TD
 | Data stuck at one value | Sensor frozen | Power cycle, re-init |
 | Values jump wildly | Noise, ground loop, short cable | Use shorter wires, add filter |
 | Z-axis reads ~0g | Sensor tilted or broken | Verify orientation, check connections |
-| MPU6050 fails after adding voice module | Shared I²C bus pulled down/wrong wiring, address conflict, excessive pull-ups | Disconnect voice module to isolate; verify SDA/SCL not swapped, voice at 0x30, total pull-up ≥ ~1.0 kΩ |
+| MPU6050 fails after adding VC-02 | I²C wiring/pull-ups fault; VC-02 is **not** on the I²C bus and its 5 V I²C pins may be wrongly connected | Check GPIO21/22 and pull-ups with MPU6050 alone (`WHO_AM_I: 0x68`); confirm VC-02 TX1→GPIO32 only and SDA_5V/SCL_5V (pins 19/18) are unconnected |
 | Impact not detected | Threshold too high | Calibrate with real vehicle data; check `[CFG] Impact threshold` / `STATUS`; lower with `SETTHRESH` if justified |
 | False positives on bumps | Threshold too low | Increase threshold (calibrate; `SETTHRESH`) |
 
@@ -129,8 +130,8 @@ flowchart TD
 | Buzzer silent | Wrong type (active vs passive), wrong pin | Verify buzzer type, drive method |
 | Buzzer always on | GPIO stuck high, code issue | Check GPIO state, code logic |
 | Buzzer beeping randomly | Interrupt noise, code bug | Add debounce, check ISR |
-| Red LED stays on / green LED off during countdown | Cancel input not triggered or still in confirmation state | Check serial for `[CONFIRM]` lines; check button not shorted, voice module not sending cancel ID |
-| Red LED remains on after cancel | SW2 stuck LOW (re-trigger) or firmware old version | Release/check SW2, verify firmware v2.0 compile and flash |
+| Red LED stays on / green LED off during countdown | Cancel input not triggered or still in confirmation state | Check serial for `[CONFIRM]` lines; check button not shorted; VC-02 not sending valid cancel frame `5A 01 00 00 5B` (check EN/custom firmware, wake word + cancel keyword, 3.3 V UART1 wiring) |
+| Red LED remains on after cancel | SW2 stuck LOW (re-trigger) or firmware old version | Release/check SW2, verify firmware v2.1 compile and flash |
 
 ---
 
@@ -167,7 +168,7 @@ flowchart TD
 | Intermittent reset | Loose connection, noise | Check all solder joints and wiring |
 | LEDs flicker randomly | Power noise, ground loop | Add decoupling caps, check grounds |
 | SIM808 TX corrupt | Baud rate mismatch | Verify baud rate (115200) |
-| Serial console commands do nothing | Wrong baud/line ending, firmware v1.0 | Use 115200 baud with Newline line ending (not CR-only), verify Phase 2 v2.0 banner, type `HELP` |
+| Serial console commands do nothing | Wrong baud/line ending, firmware v1.0 | Use 115200 baud with Newline line ending (not CR-only), verify Phase 2 v2.1 banner, type `HELP` |
 | Saved phone/threshold resets after reboot | NVS open/save failure, wrong partition, erased flash | Check `[CFG]` serial logs; verify normal NVS partition; re-run `SETPHONE`/`SETTHRESH` and confirm `STATUS` after power cycle |
 
 ---
@@ -178,8 +179,9 @@ When troubleshooting, monitor the serial output (115200 baud):
 
 ```
 === Vehicle Impact Detection System ===
-Phase 2 Firmware v2.0
-[BOOT] Voice module detected (I2C 0x30)        <-- or "not found — voice cancel disabled (button active)"
+Phase 2 Firmware v2.1
+[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)
+[BOOT] Voice presence is not probed over UART — button cancel always active
 [CFG] EMS number loaded: +63******1234          <-- or "EMS number not configured — use SETPHONE ..."
 [CFG] Impact threshold: 2.50 g
 [BOOT] Initializing hardware...
@@ -201,7 +203,7 @@ Phase 2 Firmware v2.0
 [CONFIRMATION] Cancelled by push button
 [STATE] 2
 ```
-or
+or (VC-02 UART1: valid frame `5A 01 00 00 5B`; wake word then cancel keyword):
 ```
 [CONFIRMATION] Cancelled by voice command
 ```
@@ -242,12 +244,12 @@ flowchart TD
     M10["Using delay() instead of millis()"] --> FIX10["Replace with millis()"]
     M11["Battery divider wired to battery before switch"] --> FIX11["Tap switched rail after SW1"]
     M12["GPIO34 connected to 5V/battery rail"] --> FIX12["Use 100k/100k divider; max 2.1V at pin"]
-    M13["Voice module 5V logic on ESP32"] --> FIX13["Use 3.3V logic / level shifter"]
-    M14["Wrong I²C address/register for voice module"] --> FIX14["Verify datasheet; adapt VOICE_* defines"]
+    M13["VC-02 powered from 3.3V pin or 5V I²C pins wired to ESP32"] --> FIX13["Power VC-02 from 5V rail (>500mA); use UART1 3.3V logic only"]
+    M14["CN firmware left in Chinese / wrong cancel command ID"] --> FIX14["Flash EN/custom firmware; cancel keyword cmd 0x01 (5A 01 00 00 5B)"]
 ```
 
 1. **Wrong VMCU setting** → SIM808 UART logic mismatch with ESP32
-2. **No pull-up resistors on I²C** → MPU6050 not detected (check total pull-up with voice module fitted)
+2. **No pull-up resistors on I²C** → MPU6050 not detected (MPU6050 is the only I²C device; VC-02 is on UART1)
 3. **Boost output not verified** → ESP32 damaged by over/under voltage
 4. **Hard-coded EMS_PHONE_NUMBER** → Configure with `SETPHONE` (NVS) or config.h default
 5. **Ignoring Li-Po safety** → Fire hazard
@@ -258,8 +260,8 @@ flowchart TD
 10. **Using delay() instead of millis()** → System freezes
 11. **Battery divider tapped before switch** → Small constant drain when off; tap after SW1
 12. **GPIO34 connected directly to battery or 5V** → Damages input-only ADC pin; use divider
-13. **Voice module powered/leveled at 5V** → Damages ESP32 GPIO21/22; verify 3.3V
-14. **Assuming voice module register map** → Verify address 0x30 / register 0x00 / cancel ID 0x01 and adapt firmware
+13. **VC-02 powered from ESP32 3.3V or its 5V I²C pins connected** → Insufficient/brownout supply and possible ESP32 damage; power VC-02 from boosted 5V rail (>500mA, 100nF at VCC/GND); connect only TX1 pin 12 → GPIO32 and GND (GPIO33 → RX1 pin 13 optional); never connect SDA_5V/SCL_5V
+14. **Assuming the CN kit speaks English or the cancel keyword maps to 0x01** → Flash Ai-Thinker Standard EN/custom firmware (not Arduino IDE; no Tagalog); configure the cancel keyword to command ID `0x01`; verify frame `5A 01 00 00 5B` on a 3.3 V USB-TTL adapter
 
 ---
 
@@ -279,7 +281,7 @@ flowchart TD
     DIAG --> IMPACT["Shake sensor, see data on serial?"]
     DIAG --> COUNT["15s timer counts down correctly?"]
     DIAG --> BTN["SW2 changes GPIO4 HIGH→LOW?"]
-    DIAG --> VOICE["I2C 0x30 responds + boot log detected?"]
+    DIAG --> VOICE["VC-02 UART1: VCC 4.5–5.3V, TX1→GPIO32, boot log Voice UART ready, EN firmware + 5A 01 00 00 5B?"]
     DIAG --> VBAT["GPIO34 = pack/2; STATUS matches?"]
     DIAG --> CFG["SETPHONE/SETTHRESH persist after reboot?"]
     DIAG --> RESET["Power cycle returns to monitoring?"]
@@ -298,7 +300,7 @@ flowchart TD
 | Impact detection | Shake sensor, see data on serial? |
 | Countdown | 15s timer counts down correctly? |
 | Push button | GPIO4 idles ≈3.3 V, pressed ≈0 V; press during countdown cancels |
-| Voice module | I²C scanner shows 0x30; boot log `[BOOT] Voice module detected`; keyword cancels |
+| VC-02 voice module | Boot log `[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)` (no presence probe); VCC 4.5–5.3 V at pin 1/10; EN/custom firmware; 3.3 V USB-TTL on TX1 shows `5A 01 00 00 5B` after wake word + keyword; key word cancels |
 | Battery monitor | GPIO34 ≈ pack/2 (≤2.1 V); boot/`STATUS` reading compares with multimeter |
 | Serial config | `SETPHONE`/`SETTHRESH` accepted, masked in `STATUS`, persist across reboot |
 | Reset | Power cycle returns to monitoring? |
@@ -316,16 +318,20 @@ flowchart TD
 
 #### Unintended cancellation right when window starts
 - SW2 shorted to GND or defective (stuck closed)
-- Voice module returns `0x01` persistently — check module configuration/result register; it must only return cancel ID after the keyword
+- VC-02 sends a cancel frame (`5A 01 00 00 5B`) continuously or a stale cancel frame was buffered — check cancel keyword configuration and test with a 3.3 V USB-TTL adapter. Firmware flushes UART RX on window entry, so only fresh frames during the countdown should count; verify the v2.1 firmware is flashed (`Phase 2 Firmware v2.1` banner)
 - Noise on long button leads — add 100 nF across SW2, shorten wiring
 
-#### Voice command not recognized / module not detected
-- Check boot log: `[BOOT] Voice module detected (I2C 0x30)` vs `not found — voice cancel disabled`
-- Run I²C scanner: both 0x68 (MPU6050) and 0x30 (voice) should appear; if neither appears, check shared SDA/SCL and pull-ups
-- Verify module power is 3.3 V and logic is 3.3 V-compatible (level shifter if 5 V-only)
-- Confirm the cancel keyword is trained/configured in the module and mapped to command ID `0x01`
-- If the module's register map differs, adapt `VOICE_I2C_ADDR`, `VOICE_REG_RESULT`, `VOICE_CMD_CANCEL` or `readVoiceCommand()` and reflash
-- Module absent is non-fatal; the push button should still cancel
+#### VC-02 voice command not recognized / no voice cancel
+- Check boot log for both lines:
+  `[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)` and
+  `[BOOT] Voice presence is not probed over UART — button cancel always active`.
+  There is **no "detected" message or boot probe** over UART; `STATUS` reports the UART configuration only.
+- **Power:** measure VC-02 VCC (pin 1 or 10) at **4.5–5.3 V** from the boosted 5 V rail; it must be capable of **>500 mA** and have 100 nF at VCC–GND (add 100–470 µF bulk if leads are long). Never power the kit from the ESP32 3.3 V pin. Confirm VC-02 GND (pins 5/9/11) is common with ESP32 GND.
+- **Wiring:** VC-02 **TX1 (pin 12, 3.3 V logic) → ESP32 GPIO32 (UART1 RX)**, 115200 8N1. ESP32 GPIO33 → VC-02 RX1 (pin 13) is optional and unused by the firmware; leave it open if not needed. Do **not** connect SDA_5V/SCL_5V (pins 19/18) or other I²C pins to the ESP32.
+- **Firmware/language:** the Shopee `CN` variant ships with Chinese factory firmware. Flash Ai-Thinker Standard EN or custom English firmware via the Ai-Thinker voice platform/update tool (not Arduino IDE; no Tagalog support). Confirm a **microphone** is fitted on MIC+/MIC− (the 8 Ω 2 W speaker on SPK+/SPK− is optional and only for spoken prompts).
+- **Keyword/frame:** configure the cancel keyword to output **command ID `0x01`** → frame `5A 01 00 00 5B` (format `5A <cmd> 00 00 <xor(first 4 bytes)>`). Wake-word ID `0x00` (`5A 00 00 00 5A`), other commands, and bad-checksum frames are ignored; the parser resyncs on the next `0x5A`. Say the configured wake word then the cancel keyword during the countdown.
+- **Raw check:** disconnect TX1 from GPIO32 and use a **3.3 V** USB-TTL adapter on TX1/GND at 115200. Say wake word → expect `5A 00 00 00 5A`; say cancel keyword → expect `5A 01 00 00 5B`. If frames differ, fix the VC-02 firmware/keyword mapping; if frames are correct, check the GPIO32 joint and that the v2.1 defines match (`VOICE_UART_RX_PIN 32`, `VOICE_UART_TX_PIN 33`, `VOICE_BAUD 115200`, `VOICE_FRAME_START 0x5A`, `VOICE_CMD_CANCEL 0x01`).
+- An absent/off/muted VC-02 is non-fatal (no UART frames); the push button should still cancel. For a voice test, wait until the 15 s countdown is active; keywords spoken before the window are flushed/ignored.
 
 #### Battery reading wrong / 0 V / always LOW
 - Divider must tap **switched rail after SW1**; with switch OFF the reading is 0 V by design
@@ -336,7 +342,7 @@ flowchart TD
 
 #### Serial configuration commands not working
 - Serial Monitor must be **115200 baud** with **Newline** line ending; commands are line-based
-- Banner should read `Phase 2 Firmware v2.0`; reflash if v1.0
+- Banner should read `Phase 2 Firmware v2.1`; reflash if v1.0/v2.0
 - Type `HELP`; command names are case-insensitive but arguments (phone) require `+` and digits only
 - Phone format: `+` followed by 8–15 digits (e.g., `SETPHONE +639171234567`); printed masked (`+63******4567`)
 - Threshold range: 0.5–12.0 g via `SETTHRESH 2.5`
@@ -347,7 +353,10 @@ flowchart TD
 - Alternative: set `EMS_PHONE_NUMBER` default in config.h and reflash
 - Note: with a missing/invalid number the firmware still enters EMERGENCY after GPS; only SMS is skipped (F16)
 
-#### Shared I²C bus issues after adding voice module
-- Total pull-up on SDA/SCL must stay ≥ ~1.0 kΩ; remove external 4.7 kΩ if both breakouts already have onboard pull-ups
-- Check for swapped SDA/SCL or a module powered from 5 V pulling lines high
-- Disconnect voice module to confirm MPU6050 alone still passes `WHO_AM_I: 0x68`
+#### VC-02 UART / 5 V supply issues
+- UART has **no boot presence probe**: if the kit is absent, unpowered, or muted, no frames arrive and voice cancel is simply inactive; the push button remains the guaranteed cancel input. A missing VC-02 does not prevent boot or SMS.
+- Measure VC-02 VCC (pin 1 or 10) under load: **4.5–5.3 V**, from the boosted 5 V rail with **>500 mA** available; 100 nF at VCC–GND (add 100–470 µF bulk if leads are long). Do not power from the ESP32 3.3 V pin; check polarity before connecting.
+- Confirm common ground (VC-02 GND pins 5/9/11 ↔ ESP32 GND) and VC-02 TX1 (pin 12) → ESP32 GPIO32; check the GPIO32 solder joint and that no other device drives it. Never connect VC-02 5 V-level `SDA_5V`/`SCL_5V` (pins 19/18) to the ESP32.
+- UART must be 115200 8N1, 3.3 V logic. Inspect raw frames with a **3.3 V** USB-TTL adapter on TX1/GND: wake `5A 00 00 00 5A`, cancel `5A 01 00 00 5B`. Chinese factory firmware on `CN` kits will not recognize English keywords — flash Standard EN or custom English firmware; configure the cancel keyword to command ID `0x01`; confirm the microphone is connected and unobstructed.
+- If voice still fails, verify the firmware defines and parser (`voiceSerial` UART1 GPIO32 RX / GPIO33 TX, `VOICE_FRAME_START 0x5A`, `VOICE_CMD_CANCEL 0x01`, 5-byte frame `5A <cmd> 00 00 <xor>`); do not adapt I²C definitions — the VC-02 is UART only.
+- The MPU6050 is the only I²C device on GPIO21/22 (0x68). If its `WHO_AM_I` fails, troubleshoot that bus separately (wiring, pull-ups ≥ ~1.0 kΩ total); the VC-02 does not share it.

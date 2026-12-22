@@ -5,10 +5,11 @@
 
 ### 8.1 Complete ESP32 Firmware (Arduino)
 
-**Version 2.0 — Phase 2 complete** (impact detection → 15 s countdown with
-push-button/voice cancellation → GPS → SMS, plus battery monitoring and runtime
-serial configuration). Copy the following into your Arduino IDE project. All
-code is in a single file for simplicity — split into modules as needed.
+**Version 2.1 — Phase 2 complete (Ai-Thinker VC-02 UART voice)** (impact
+detection → 15 s countdown with push-button/VC-02 voice cancellation → GPS → SMS,
+plus battery monitoring and runtime serial configuration). Copy the following
+into your Arduino IDE project. All code is in a single file for simplicity — split
+into modules as needed.
 
 > **Validation status:** this exact code block compiles cleanly with PlatformIO
 > (`platform = espressif32`, `board = esp32dev`, `framework = arduino`) — see
@@ -22,10 +23,11 @@ code is in a single file for simplicity — split into modules as needed.
 
   Hardware: ESP32 38-pin Development Board with Terminal Block, MPU6050, SIM808,
             Grove LEDs, Buzzer, cancel push button (GPIO4),
-            I2C voice recognition module (addr 0x30), battery divider on GPIO34
+            Ai-Thinker VC-02-Kit voice module (UART1: GPIO32 RX / GPIO33 TX),
+            battery divider on GPIO34
 
   Author: Senior Embedded Systems Engineer
-  Version: 2.0
+  Version: 2.1
 */
 
 // ========================
@@ -41,12 +43,14 @@ code is in a single file for simplicity — split into modules as needed.
 #define PIN_RED_LED           19
 #define PIN_BUZZER            25
 
-// Phase 2 — push button, voice module, battery monitor
+// Phase 2 — push button, VC-02 voice module, battery monitor
 #define PIN_CANCEL_BUTTON     4     // momentary push button to GND (internal pull-up)
 #define BUTTON_DEBOUNCE_MS    50
-#define VOICE_I2C_ADDR        0x30  // 7-bit I2C address of voice recognition module
-#define VOICE_REG_RESULT      0x00  // register returning recognized command ID
-#define VOICE_CMD_CANCEL      0x01  // command ID configured for the cancel keyword
+#define VOICE_UART_RX_PIN     32    // ESP32 UART1 RX <- VC-02 TX1 (3.3 V level)
+#define VOICE_UART_TX_PIN     33    // ESP32 UART1 TX -> VC-02 RX1 (3.3 V, optional)
+#define VOICE_BAUD            115200 // VC-02 UART1 default: 115200 8N1
+#define VOICE_FRAME_START     0x5A  // VC-02 frame header: 5A <cmd> 00 00 <xor>
+#define VOICE_CMD_CANCEL      0x01  // command ID defined for the cancel keyword
 #define VOICE_POLL_MS         100
 #define PIN_BATTERY_ADC       34    // ADC1_CH6, input-only
 #define BATTERY_DIVIDER_RATIO 2.0f  // 100k/100k divider: ADC voltage x2 = pack voltage
@@ -132,6 +136,11 @@ float impactThresholdG = IMPACT_THRESHOLD_G;
 HardwareSerial sim808Serial(2);  // UART2
 #define SIM808_BAUD 115200
 
+// ---------- VC-02 Voice Module (UART1) ----------
+HardwareSerial voiceSerial(1);   // UART1 remapped to VOICE_UART_RX/TX_PIN
+uint8_t voiceFrame[5];
+uint8_t voiceFramePos = 0;
+
 String sim808Buffer;
 unsigned long sim808LastCmdTime = 0;
 enum Sim808Op {
@@ -150,7 +159,7 @@ float gpsLatitude = 0, gpsLongitude = 0;
 bool gpsFixAvailable = false;
 
 // ---------- Phase 2 State ----------
-bool voiceModulePresent = false;
+bool voiceUartReady = false;
 unsigned long lastVoicePoll = 0;
 float batteryVoltage = 0.0f;
 unsigned long lastBatterySample = 0;
@@ -201,7 +210,8 @@ void beepPattern(int pattern);
 void initBatteryMonitor();
 void sampleBatteryVoltage();
 void updateBatteryMonitor();
-bool probeVoiceModule();
+void initVoiceModule();
+void flushVoiceInput();
 uint8_t readVoiceCommand();
 bool buttonPressedEvent();
 void loadConfig();
@@ -220,7 +230,7 @@ void setup() {
   Serial.begin(115200);
   delay(100);
   Serial.println("\n=== Vehicle Impact Detection System ===");
-  Serial.println("Phase 2 Firmware v2.0");
+  Serial.println("Phase 2 Firmware v2.1");
 
   // GPIO
   pinMode(PIN_GREEN_LED, OUTPUT);
@@ -235,21 +245,18 @@ void setup() {
   // Battery monitor ADC (GPIO34, input-only)
   initBatteryMonitor();
 
-  // I2C for MPU6050 + voice module
+  // I2C for MPU6050
   Wire.begin(PIN_MPU6050_SDA, PIN_MPU6050_SCL);
   Wire.setClock(400000);
+
+  // UART1 for the VC-02 voice module (3.3 V TX1/RX1, 115200 8N1)
+  initVoiceModule();
 
   // UART for SIM808
   sim808Serial.begin(SIM808_BAUD, SERIAL_8N1, PIN_SIM808_RXD, PIN_SIM808_TXD);
 
-  // Load saved phone/threshold from NVS, then probe the optional voice module
+  // Load saved phone/threshold from NVS
   loadConfig();
-  voiceModulePresent = probeVoiceModule();
-  if (voiceModulePresent) {
-    Serial.println("[BOOT] Voice module detected (I2C 0x30)");
-  } else {
-    Serial.println("[BOOT] Voice module not found — voice cancel disabled (button active)");
-  }
 
   // Start state machine
   setState(STATE_BOOT);
@@ -318,6 +325,7 @@ void setState(SystemState newState) {
       lastConfirmationBeep = 0;
       confirmationBeepState = false;
       lastCountdownSec = 999;
+      flushVoiceInput();  // ignore any VC-02 frames received before the window
       lastVoicePoll = 0;  // poll voice module immediately on entry
       break;
     case STATE_GPS_ACQUISITION:
@@ -419,8 +427,8 @@ void handleConfirmationWindow() {
     return;
   }
 
-  // Phase 2 cancellation input — I2C voice module
-  if (voiceModulePresent && (now - lastVoicePoll >= VOICE_POLL_MS)) {
+  // Phase 2 cancellation input — VC-02 voice module (UART1)
+  if (voiceUartReady && (now - lastVoicePoll >= VOICE_POLL_MS)) {
     lastVoicePoll = now;
     uint8_t voiceCmd = readVoiceCommand();
     if (voiceCmd == VOICE_CMD_CANCEL) {
@@ -863,22 +871,55 @@ bool buttonPressedEvent() {
   return false;
 }
 
-bool probeVoiceModule() {
-  Wire.beginTransmission(VOICE_I2C_ADDR);
-  return (Wire.endTransmission() == 0);
+void initVoiceModule() {
+  // VC-02-Kit UART1: TX1 (3.3 V) -> GPIO32, RX1 (3.3 V) <- GPIO33 (optional).
+  // UART cannot be probed for device presence; an absent module simply sends
+  // no frames, so the push button remains the guaranteed cancel input.
+  voiceSerial.begin(VOICE_BAUD, SERIAL_8N1, VOICE_UART_RX_PIN, VOICE_UART_TX_PIN);
+  voiceUartReady = true;
+  voiceFramePos = 0;
+  Serial.printf("[BOOT] Voice UART ready: VC-02 on UART1 %d 8N1 (RX GPIO%d / TX GPIO%d)\n",
+                VOICE_BAUD, VOICE_UART_RX_PIN, VOICE_UART_TX_PIN);
+  Serial.println("[BOOT] Voice presence is not probed over UART — button cancel always active");
+}
+
+void flushVoiceInput() {
+  // Discard stale bytes/frames received before the confirmation window.
+  while (voiceSerial.available()) {
+    (void)voiceSerial.read();
+  }
+  voiceFramePos = 0;
 }
 
 uint8_t readVoiceCommand() {
-  // Generic I2C voice-module adapter: set/read the module's result register
-  // (VOICE_REG_RESULT) and compare against VOICE_CMD_CANCEL. If your module
-  // uses a different register map, adapt only this function and the three
-  // VOICE_* defines above.
-  Wire.beginTransmission(VOICE_I2C_ADDR);
-  Wire.write(VOICE_REG_RESULT);
-  if (Wire.endTransmission(false) != 0) return 0;
-  if (Wire.requestFrom((uint8_t)VOICE_I2C_ADDR, (uint8_t)1) != 1) return 0;
-  if (!Wire.available()) return 0;
-  return (uint8_t)Wire.read();
+  // VC-02 UART frame (Ai-Thinker factory/custom firmware):
+  //   byte 0: 0x5A (start)   byte 1: command ID
+  //   byte 2: 0x00 (reserved) byte 3: 0x00 (reserved)
+  //   byte 4: XOR checksum of bytes 0-3
+  // Returns the command ID when a complete valid frame is parsed, else 0.
+  // 0x00 is the wake-word ID and is never treated as a cancel command.
+  while (voiceSerial.available()) {
+    uint8_t b = (uint8_t)voiceSerial.read();
+    if (voiceFramePos == 0 && b != VOICE_FRAME_START) continue;
+    voiceFrame[voiceFramePos++] = b;
+    if (voiceFramePos < 5) continue;
+
+    voiceFramePos = 0;  // consume the 5-byte candidate frame
+    uint8_t checksum = voiceFrame[0] ^ voiceFrame[1] ^ voiceFrame[2] ^ voiceFrame[3];
+    if (voiceFrame[2] == 0x00 && voiceFrame[3] == 0x00 && voiceFrame[4] == checksum) {
+      return voiceFrame[1];
+    }
+    // Invalid frame: resynchronize if a new start byte appeared inside it.
+    for (uint8_t i = 1; i < 5; i++) {
+      if (voiceFrame[i] == VOICE_FRAME_START) {
+        uint8_t j = 0;
+        for (uint8_t k = i; k < 5; k++) voiceFrame[j++] = voiceFrame[k];
+        voiceFramePos = j;
+        break;
+      }
+    }
+  }
+  return 0;
 }
 
 void initBatteryMonitor() {
@@ -1053,7 +1094,8 @@ void printStatus() {
   }
   Serial.printf("[STATUS] Battery: %.2f V%s\n", batteryVoltage,
                 (batteryVoltage * 1000.0f < BATTERY_WARN_MV) ? " (LOW)" : "");
-  Serial.printf("[STATUS] Voice module: %s\n", voiceModulePresent ? "present" : "not detected");
+  Serial.printf("[STATUS] Voice: VC-02 UART1 %d 8N1 (RX GPIO%d / TX GPIO%d), cancel ID 0x%02X\n",
+                VOICE_BAUD, VOICE_UART_RX_PIN, VOICE_UART_TX_PIN, VOICE_CMD_CANCEL);
   Serial.printf("[STATUS] GPS: %s\n", gpsFixAvailable ? "fix available" : "no fix");
   Serial.println("[STATUS] ------------------------------------");
 }
@@ -1107,8 +1149,9 @@ void beepPattern(int pattern) {
    - Select "ESP32 Dev Module"
    - Set upload speed 921600
    - Compile and upload
-   - No third-party libraries are required: `Wire.h` and `Preferences.h` ship with
-     the ESP32 Arduino core (MPU6050 is driven directly over `Wire.h`)
+   - No third-party libraries are required: `Wire.h`, `HardwareSerial.h`, and
+     `Preferences.h` ship with the ESP32 Arduino core (MPU6050 is driven directly
+     over `Wire.h`; the VC-02 is driven directly over UART1)
 
 2. **PlatformIO:**
    ```ini
@@ -1124,10 +1167,15 @@ void beepPattern(int pattern) {
      leave it empty and configure the recipient at runtime over the serial
      console (`SETPHONE +63XXXXXXXXXX` — stored in NVS and survives reflash of
      the application unless NVS is erased)
-   - Verify GPIO assignments match your board (GPIO4 button, GPIO21/22 I²C,
-     GPIO16/17 UART2, GPIO18/19 LEDs, GPIO25 buzzer, GPIO34 battery ADC)
-   - Verify the voice module address/register map matches `VOICE_I2C_ADDR`,
-     `VOICE_REG_RESULT`, and `VOICE_CMD_CANCEL` (see §8.4)
+   - Verify GPIO assignments match your board (GPIO4 button, GPIO21/22 I²C
+     MPU6050, GPIO16/17 UART2 SIM808, **GPIO32/33 UART1 VC-02**, GPIO18/19 LEDs,
+     GPIO25 buzzer, GPIO34 battery ADC)
+   - **VC-02 voice module:** flash English/custom firmware (the Shopee listing's
+     `CN` variant ships with Chinese factory firmware), configure a cancel
+     keyword whose UART output frame is `5A 01 00 00 5B` (command ID `0x01`), and
+     wire **VC-02 TX1 → ESP32 GPIO32**, **GND → GND**, **5 V → 5 V rail**
+     (VC-02 RX1 ← GPIO33 is optional; this firmware never transmits to the
+     module). UART1 runs at **115200 8N1**, 3.3 V logic.
    - Open Serial Monitor at **115200 baud** with **Newline** line ending to use
      the configuration console
 
@@ -1149,11 +1197,15 @@ void beepPattern(int pattern) {
   50 ms software debounce; a stable press during `CONFIRMATION_WINDOW` cancels
   the alert, turns off red LED/buzzer, returns to MONITORING (green LED) without
   sending SMS, and starts a fresh 3 s cooldown
-- **Phase 2B — voice cancellation:** I²C voice module at address 0x30 probed at
-  boot; polled every 100 ms during the confirmation window; command ID
-  `VOICE_CMD_CANCEL` cancels identically to the button. If the module is absent
-  at boot, a warning is logged and voice cancellation is disabled without
-  blocking the push button or the rest of the system
+- **Phase 2B — voice cancellation (Ai-Thinker VC-02-Kit):** UART1 on GPIO32
+  (RX ← VC-02 TX1) / GPIO33 (TX → VC-02 RX1 optional), **115200 8N1**, 3.3 V
+  logic, module powered from 5 V. UART device presence cannot be probed, so
+  boot logs that voice UART is ready and the button remains the guaranteed
+  cancel input; an absent/off module simply sends no frames. During the
+  confirmation window the parser is polled every 100 ms, reads the 5-byte frame
+  `5A <cmd> 00 00 <XOR checksum>`, and treats `VOICE_CMD_CANCEL` (`0x01`) as
+  cancel (identical to the button). Stale RX bytes/frames are flushed on entry
+  to the window so a command received before the window cannot cancel it.
 - **Phase 2C — battery monitor:** GPIO34 (ADC1_CH6, input-only), 12-bit, 11 dB
   attenuation, 8-sample average every 1 s, divider ratio 2.0; low-battery warning
   logged when below 3.60 V, repeated at most every 60 s; initial voltage logged
@@ -1166,7 +1218,7 @@ void beepPattern(int pattern) {
 - **Fault tolerance:** MPU6050 init failure or failed self-test → ERROR state (red LED
   fast blink, reset required). SIM808 init failure at boot → ERROR state. Runtime
   SMS failures after retries are logged and the firmware still enters EMERGENCY.
-  Voice module absence is non-fatal.
+  Voice module absence/non-response is non-fatal (button always works).
 - **Countdown logging:** one `[CONFIRM] n s remaining` line per second (used by test T3)
 - **Cancellation logging:** `[CONFIRMATION] Cancelled by push button` or
   `[CONFIRMATION] Cancelled by voice command`
@@ -1179,11 +1231,22 @@ void beepPattern(int pattern) {
   to monitoring (button/voice cancel only applies during the 15 s window).
 - GPS cold start (first fix after a long power-off) can exceed the 30 s window;
   powering the GPS at boot makes this rare in normal use.
-- The voice-module register protocol is a generic adapter — the actual module's
-  register map/keyword ID must be verified against its datasheet (§8.4).
+- The VC-02 frame parser assumes 5-byte frames `5A <cmd> 00 00 <xor>`; if the
+  module firmware/SDK is configured with a different output format, update
+  `readVoiceCommand()` and the `VOICE_*` defines (§8.4). UART cannot confirm
+  module presence at boot — verify voice input during commissioning (TESTING P3/P4).
+- The `CN` VC-02-Kit variant ships with **Chinese factory firmware**; English or
+  custom commands require flashing English/custom firmware via Ai-Thinker's
+  voice platform and update tool (not programmable in Arduino IDE).
+- VC-02 recognition supports **Chinese or English only** (one language per
+  firmware; no Tagalog/Cantonese/dialects). A wake word plus command word is
+  required; recognition is limited to the configured vocabulary.
+- VC-02 draws ~56 mA standby and ~115 mA average active (232 mA max) at 5 V with
+  mic/speaker (datasheet), and voice wake does **not** work from hibernation.
+  Supply must deliver >500 mA; verify boost-converter margin and vehicle battery
+  drain. Battery life/current draw is still **NOT MEASURED**.
 - The ESP32 ADC is not a precision instrument; battery voltage readings are
   approximate and must be checked against a multimeter (TESTING.md §9.8 P5).
-- Battery life/current draw is still **NOT MEASURED**.
 - No deep sleep or low-battery shutdown is implemented; below ~3.6 V the boost
   converter/SIM808 operating floor is reached and behavior is unverified (F10).
 
@@ -1197,7 +1260,8 @@ buzzer flash and countdown checks. `cancelAlert()` sets `lastImpactTime = millis
 and clears the persistence counter before `setState(STATE_MONITORING)`, so
 leftover motion from the impact cannot immediately re-trigger. Once the window
 expires, the button and voice inputs are no longer polled — cancellation is not
-possible during GPS/SMS/EMERGENCY.
+possible during GPS/SMS/EMERGENCY. Entering `STATE_CONFIRMATION_WINDOW` calls
+`flushVoiceInput()` to discard any VC-02 bytes received before the window.
 
 #### Serial console protocol
 - Fixed 115200 baud on USB `Serial` (UART0), line-based, `\n` terminated;
@@ -1208,7 +1272,7 @@ possible during GPS/SMS/EMERGENCY.
 | Command | Validation | Persistence |
 |---------|------------|-------------|
 | `HELP` | — | none |
-| `STATUS` | — | none (prints state, threshold, masked phone, battery, voice, GPS) |
+| `STATUS` | — | none (prints state, threshold, masked phone, battery, voice UART config, GPS) |
 | `SETPHONE +63XXXXXXXXXX` | starts with `+`, 8–15 digits, total length 9–16 | NVS key `phone` |
 | `CLEARPHONE` | — | NVS key `phone` set to empty |
 | `SETTHRESH 2.5` | parseable float, 0.5 ≤ g ≤ 12.0 | NVS key `thresh` |
@@ -1219,25 +1283,81 @@ possible during GPS/SMS/EMERGENCY.
 = 2.5 g). Values out of range revert to defaults. NVS is not erased by a normal
 sketch upload, so saved settings survive reflashing unless the flash is erased.
 
-#### Voice module adapter
+#### Voice module adapter (VC-02 UART1)
+Datasheet: [VC-02 Specification V1.0.2](https://aithinker-static.oss-cn-shenzhen.aliyuncs.com/docs/Public%20Document%20Center/VoiceModule/vc/Specification/VC-02_V1.0.2%20Specification-20260421.pdf)
+and [VC-02-Kit Specification V1.0.0](https://aithinker-static.oss-cn-shenzhen.aliyuncs.com/docs/Public%20Document%20Center/VoiceModule/vc/Specification/VC-02-Kit_V1.0.0%20Specification-20220317.pdf).
+
 ```cpp
-#define VOICE_I2C_ADDR        0x30
-#define VOICE_REG_RESULT      0x00
-#define VOICE_CMD_CANCEL      0x01
+#define VOICE_UART_RX_PIN     32     // ESP32 UART1 RX <- VC-02 TX1 (3.3 V)
+#define VOICE_UART_TX_PIN     33     // ESP32 UART1 TX -> VC-02 RX1 (3.3 V, optional)
+#define VOICE_BAUD            115200 // VC-02 UART1 default: 115200 8N1
+#define VOICE_FRAME_START     0x5A   // frame: 5A <cmd> 00 00 <xor of bytes 0-3>
+#define VOICE_CMD_CANCEL      0x01   // command ID defined for the cancel keyword
 
 uint8_t readVoiceCommand() {
-  Wire.beginTransmission(VOICE_I2C_ADDR);
-  Wire.write(VOICE_REG_RESULT);
-  if (Wire.endTransmission(false) != 0) return 0;
-  if (Wire.requestFrom((uint8_t)VOICE_I2C_ADDR, (uint8_t)1) != 1) return 0;
-  if (!Wire.available()) return 0;
-  return (uint8_t)Wire.read();
+  while (voiceSerial.available()) {
+    uint8_t b = (uint8_t)voiceSerial.read();
+    if (voiceFramePos == 0 && b != VOICE_FRAME_START) continue;
+    voiceFrame[voiceFramePos++] = b;
+    if (voiceFramePos < 5) continue;
+
+    voiceFramePos = 0;
+    uint8_t checksum = voiceFrame[0] ^ voiceFrame[1] ^ voiceFrame[2] ^ voiceFrame[3];
+    if (voiceFrame[2] == 0x00 && voiceFrame[3] == 0x00 && voiceFrame[4] == checksum) {
+      return voiceFrame[1];
+    }
+    // Invalid frame: resynchronize on any 0x5A inside the remaining bytes.
+    for (uint8_t i = 1; i < 5; i++) {
+      if (voiceFrame[i] == VOICE_FRAME_START) {
+        uint8_t j = 0;
+        for (uint8_t k = i; k < 5; k++) voiceFrame[j++] = voiceFrame[k];
+        voiceFramePos = j;
+        break;
+      }
+    }
+  }
+  return 0;
 }
 ```
-If the purchased module uses a different address, register, or keyword ID,
-change only the three `VOICE_*` defines (or `readVoiceCommand()` if the frame
-format differs). The keyword must be trained/configured in the module itself
-(e.g., a "cancel" keyword mapped to command ID `0x01`).
+
+**VC-02 configuration requirements:**
+- **Language/firmware:** the `CN` kit ships with Chinese factory firmware. Flash
+  the Standard EN firmware (Ai-Thinker docs) or build custom firmware on
+  Ai-Thinker's voice platform (free account; SDK is compiled in a Linux
+  environment with `./build.sh update` to produce `uni_app_release_update.bin`,
+  flashed via the kit's USB/CH340C with `UniOneUpdateTool.exe`; JTAG uses
+  `uni_app_release.bin`). The VC-02 is **not** programmable in Arduino IDE.
+- **Vocabulary:** create a wake word and command word(s) in the platform. The
+  standard frame is `5A <cmd> 00 00 <xor>`; configure the cancel keyword to
+  output command ID `0x01` (frame `5A 01 00 00 5B`) or change
+  `VOICE_CMD_CANCEL` to match your chosen ID. Wake-word ID is `0x00` and is
+  ignored by the cancel check. Factory firmware uses default command words from
+  Ai-Thinker's factory command list (CN/EN) — verify your cancel keyword and
+  its ID before relying on voice cancel.
+- **Wiring:** VC-02-Kit **TX1 (pin 12) → ESP32 GPIO32**, **GND → GND**,
+  **VCC (pin 1/10) → 5 V rail**, and optional **ESP32 GPIO33 → VC-02 RX1
+  (pin 13)**. All module IO is 3.3 V; do not connect 5 V-level I2C pins
+  (`SDA_5V`/`SCL_5V`) to the ESP32. The firmware never transmits over UART1; if
+  GPIO33 is wired to RX1, disconnect it when flashing the VC-02 through the
+  kit's USB port to avoid driver contention.
+- **Power:** VC-02-Kit requires **5 V (4.5–5.3 V)** with supply capability
+  **>500 mA**; datasheet-measured consumption at 5 V is ~56 mA standby, ~115 mA
+  average / 232 mA max active with mic+speaker. Add 100 nF decoupling at
+  VCC/GND, plus a 100–470 µF bulk capacitor if power leads are long; keep DC-DC
+  ripple ≤50 mV per datasheet. Do **not** power the module from the ESP32 3.3 V
+  pin. Voice wake does not work from hibernation (standby only).
+- **Presence detection:** UART has no address/probe. `initVoiceModule()` only
+  initializes UART1 and logs readiness
+  (`[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)`
+  and `[BOOT] Voice presence is not probed over UART — button cancel always
+  active`); `STATUS` reports the UART configuration, not whether a module is
+  physically attached. Confirm operation with `TESTING.md` P3/P4 and the
+  `[CONFIRMATION] Cancelled by voice command` log.
+- **Audio:** the module requires a microphone on MIC+/MIC−. An 8 Ω 2 W speaker
+  on SPK+/SPK− is **optional** — only needed if spoken reply prompts are wanted
+  (the alarm uses the separate buzzer, not the VC-02 speaker). Confirm the
+  Shopee kit includes the microphone (the datasheet packing list only lists the
+  board per bag).
 
 #### Battery monitor calibration
 GPIO34 reads `ADC_mV = pack_mV / 2` through the 100 kΩ/100 kΩ divider plus

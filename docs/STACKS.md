@@ -5,9 +5,10 @@
 
 ### 7.1 Firmware Overview
 
-Complete ESP32 firmware **v2.0 — Phase 2** (impact detection → countdown with
-push-button/voice cancellation → GPS → SMS, plus battery monitoring and runtime
-serial configuration). Written as a **single file** (see FIRMWARE.md §8.1) with
+Complete ESP32 firmware **v2.1 — Phase 2** (impact detection → countdown with
+push-button/VC-02 UART voice cancellation → GPS → SMS, plus battery monitoring
+and runtime serial configuration). Written as a **single file** (see
+FIRMWARE.md §8.1) with
 logically separated sections so it can be split into modules later. The exact
 code compiles cleanly with PlatformIO (see `VALIDATION-REPORT.md`); hardware
 tests remain NOT TESTED.
@@ -27,7 +28,7 @@ graph TB
     IMPACT["impact_detector"]
     COMM["communication code<br/>SIM808"]
     PERIPH["peripherals<br/>LEDs + Buzzer"]
-    CANCEL["Phase 2 inputs<br/>button + voice module"]
+    CANCEL["Phase 2 inputs<br/>button GPIO4 + VC-02 UART1 (GPIO32/33)"]
     BAT["Phase 2 battery monitor<br/>GPIO34 ADC"]
     CFG["Phase 2 config<br/>USB serial + NVS"]
     CONFIG["configuration<br/>(#define block)"]
@@ -65,7 +66,7 @@ stateDiagram-v2
     MONITORING --> IMPACT_DETECTED : impact detected
     IMPACT_DETECTED --> CONFIRMATION_WINDOW : start countdown
 
-    CONFIRMATION_WINDOW --> MONITORING : cancelled (button or voice)
+    CONFIRMATION_WINDOW --> MONITORING : cancelled (button or VC-02 voice)
     CONFIRMATION_WINDOW --> GPS_ACQUISITION : timeout 15s
 
     GPS_ACQUISITION --> SMS_SENDING : fix acquired or timeout
@@ -82,7 +83,8 @@ stateDiagram-v2
 graph TB
     MCU["ESP32<br/>Xtensa dual-core 240MHz"]
     I2C["Wire.h 400kHz"]
-    UART["HardwareSerial UART2<br/>115200 bps"]
+    UART2["HardwareSerial UART2 (SIM808)<br/>115200 bps"]
+    UART1["HardwareSerial UART1 (VC-02)<br/>GPIO32/33, 115200 8N1"]
     GPIO["digitalWrite/read"]
     ADC["analogReadMilliVolts<br/>ADC1_CH6 GPIO34"]
     TIMING["millis()<br/>Non-blocking"]
@@ -93,7 +95,8 @@ graph TB
     CONSOLE["USB Serial Console<br/>115200 bps"]
 
     MCU --> I2C
-    MCU --> UART
+    MCU --> UART2
+    MCU --> UART1
     MCU --> GPIO
     MCU --> ADC
     MCU --> TIMING
@@ -107,12 +110,13 @@ graph TB
 | Layer | Technology | Notes |
 |-------|-----------|-------|
 | MCU | ESP32 38-pin Development Board with Terminal Block (Xtensa dual-core, 240 MHz) | FPU available |
-| I²C | Wire.h (400 kHz) | MPU6050 0x68 + voice module 0x30 on GPIO21/22 |
-| UART | HardwareSerial (UART2, GPIO16/17) | SIM808 at 115200 bps |
+| I²C | Wire.h (400 kHz) | **MPU6050 0x68 only** on GPIO21/22 (VC-02 is not on I²C) |
+| UART1 | HardwareSerial(1), remapped GPIO32 RX / GPIO33 TX | **VC-02-Kit voice module** at 115200 8N1, 3.3 V logic; 5 V supply >500 mA; frame `5A <cmd> 00 00 <xor>`, cancel ID `0x01` |
+| UART2 | HardwareSerial(2) (GPIO16/17) | SIM808 at 115200 bps |
 | GPIO | digitalWrite/read | LEDs, buzzer, cancel button (GPIO4) |
 | ADC | analogReadMilliVolts | Battery divider on GPIO34 (ADC1_CH6) |
 | Timing | millis() | Non-blocking |
-| Power | Boost 3.7V→5.0V, TP4056 charger | See SYSTEM-ARCHITECTURE |
+| Power | Boost 3.7V→5.0V, TP4056 charger | Boost 5 V feeds ESP32 VIN and VC-02-Kit VCC (>500 mA capability; 100 nF at VC-02) — see SYSTEM-ARCHITECTURE |
 | SMS | SIM808 AT commands (text mode) | AT+CMGF=1, AT+CMGS |
 | GPS | SIM808 AT+CGNSINF | NMEA or parsed response |
 | NVS | Preferences (`vidcfg`) | Persists `phone` and `thresh` |
@@ -132,11 +136,13 @@ graph TB
 #define PIN_RED_LED           19
 #define PIN_BUZZER            25
 
-// Phase 2 — push button, voice module, battery monitor
+// Phase 2 — push button, VC-02 voice module, battery monitor
 #define PIN_CANCEL_BUTTON     4     // momentary push button to GND (internal pull-up)
 #define BUTTON_DEBOUNCE_MS    50
-#define VOICE_I2C_ADDR        0x30  // 7-bit I2C address of voice recognition module
-#define VOICE_REG_RESULT      0x00  // register returning recognized command ID
+#define VOICE_UART_RX_PIN     32    // ESP32 UART1 RX <- VC-02 TX1 (3.3 V level)
+#define VOICE_UART_TX_PIN     33    // ESP32 UART1 TX -> VC-02 RX1 (3.3 V, optional)
+#define VOICE_BAUD            115200 // VC-02 UART1 default: 115200 8N1
+#define VOICE_FRAME_START     0x5A  // VC-02 frame: 5A <cmd> 00 00 <xor of first 4>
 #define VOICE_CMD_CANCEL      0x01  // command ID configured for cancel keyword
 #define VOICE_POLL_MS         100
 #define PIN_BATTERY_ADC       34    // ADC1_CH6, input-only
@@ -342,19 +348,20 @@ graph LR
 - Sensor read every 10ms (100 Hz) with hardware DLPF (≈92 Hz) filtering
 - SIM808 sub-states with 2 s GPS polling interval
 - Countdown logged once per second (`[CONFIRM] n s remaining`)
-- Phase 2: button polled every loop with 50 ms debounce; voice module polled
-  every 100 ms during the confirmation window; battery sampled every 1 s
-  (8-sample average); serial console polled every loop
+- Phase 2: button polled every loop with 50 ms debounce; VC-02 UART1 parser
+  polled every 100 ms during the confirmation window only (RX buffer flushed on
+  window entry); battery sampled every 1 s (8-sample average); serial console
+  polled every loop
 
 ---
 
-### 7.13 Phase 2 Modules (Implemented in v2.0)
+### 7.13 Phase 2 Modules (Implemented in v2.1)
 
 ```mermaid
 graph TB
     PHASE1["Phase 1 Core"]
     BTN["Push Button<br/>GPIO4 — 50 ms debounce"]
-    VOICE["Voice Module<br/>I²C 0x30 — 100 ms poll"]
+    VOICE["VC-02 Voice (UART1)<br/>GPIO32 RX — 100 ms poll<br/>5A cmd 00 00 XOR"]
     ADC["Battery Monitor<br/>ADC GPIO34 — 1 s"]
     CFG["Runtime Config<br/>USB serial + NVS"]
 
@@ -367,7 +374,7 @@ graph TB
 | Feature | GPIO / Bus | Interface | Integration Point | Status |
 |---------|------------|-----------|-------------------|--------|
 | Push button | GPIO4 | Input (internal pull-up, active LOW, 50 ms debounce) | CONFIRMATION_WINDOW handler → `cancelAlert()` | Implemented (firmware/design) |
-| Voice module | I²C (addr 0x30) | I²C result-register read every 100 ms | CONFIRMATION_WINDOW handler → `cancelAlert()` | Implemented (generic adapter — verify module protocol) |
+| Voice module | UART1: GPIO32 RX (GPIO33 TX optional) | VC-02-Kit 5-byte frame parser, polled every 100 ms; stale RX flushed on window entry | CONFIRMATION_WINDOW handler → `cancelAlert()` | Implemented (firmware/design; flash EN/custom firmware, confirm cancel keyword = `5A 01 00 00 5B`) |
 | Battery monitor | ADC (GPIO34/ADC1_CH6) | 100k/100k divider + 100 nF, 12-bit 11 dB, 1 s sample | `initBatteryMonitor()` / `updateBatteryMonitor()` | Implemented (firmware/design) |
 | Runtime config | USB Serial + NVS | Line-based console commands | `pollSerialConsole()` / `loadConfig()` | Implemented (firmware/design) |
 
@@ -390,25 +397,56 @@ bool buttonPressedEvent() {
 }
 ```
 
-#### Voice module adapter (code excerpt)
+#### VC-02 voice adapter (code excerpt)
 ```cpp
-bool probeVoiceModule() {
-  Wire.beginTransmission(VOICE_I2C_ADDR);
-  return (Wire.endTransmission() == 0);
+void initVoiceModule() {
+  voiceSerial.begin(VOICE_BAUD, SERIAL_8N1, VOICE_UART_RX_PIN, VOICE_UART_TX_PIN);
+  voiceUartReady = true;
+  voiceFramePos = 0;
+  Serial.printf("[BOOT] Voice UART ready: VC-02 on UART1 %d 8N1 (RX GPIO%d / TX GPIO%d)\n",
+                VOICE_BAUD, VOICE_UART_RX_PIN, VOICE_UART_TX_PIN);
+  Serial.println("[BOOT] Voice presence is not probed over UART — button cancel always active");
+}
+
+void flushVoiceInput() {
+  while (voiceSerial.available()) {
+    (void)voiceSerial.read();
+  }
+  voiceFramePos = 0;
 }
 
 uint8_t readVoiceCommand() {
-  Wire.beginTransmission(VOICE_I2C_ADDR);
-  Wire.write(VOICE_REG_RESULT);
-  if (Wire.endTransmission(false) != 0) return 0;
-  if (Wire.requestFrom((uint8_t)VOICE_I2C_ADDR, (uint8_t)1) != 1) return 0;
-  if (!Wire.available()) return 0;
-  return (uint8_t)Wire.read();
+  while (voiceSerial.available()) {
+    uint8_t b = (uint8_t)voiceSerial.read();
+    if (voiceFramePos == 0 && b != VOICE_FRAME_START) continue;
+    voiceFrame[voiceFramePos++] = b;
+    if (voiceFramePos < 5) continue;
+
+    voiceFramePos = 0;
+    uint8_t checksum = voiceFrame[0] ^ voiceFrame[1] ^ voiceFrame[2] ^ voiceFrame[3];
+    if (voiceFrame[2] == 0x00 && voiceFrame[3] == 0x00 && voiceFrame[4] == checksum) {
+      return voiceFrame[1];
+    }
+    for (uint8_t i = 1; i < 5; i++) {
+      if (voiceFrame[i] == VOICE_FRAME_START) {
+        uint8_t j = 0;
+        for (uint8_t k = i; k < 5; k++) voiceFrame[j++] = voiceFrame[k];
+        voiceFramePos = j;
+        break;
+      }
+    }
+  }
+  return 0;
 }
 ```
-Probed once at boot; absent module logs a warning and disables only voice
-cancellation. During the confirmation window it is polled every 100 ms; a read
-equal to `VOICE_CMD_CANCEL` cancels.
+UART1 is initialized at boot with no presence probe (UART cannot be probed); an
+absent, powered-off, or muted module sends no frames and the push button remains
+the guaranteed cancel input. `flushVoiceInput()` is called on entry to
+`STATE_CONFIRMATION_WINDOW` to discard stale bytes/frames. During the window the
+parser is polled every 100 ms; a valid 5-byte frame (`5A <cmd> 00 00 <XOR>`)
+returning `VOICE_CMD_CANCEL` (`0x01`) cancels. Wake-word ID `0x00`, other
+commands, and bad checksums are ignored, with resynchronization on the next
+`0x5A`.
 
 #### Battery monitor (code excerpt)
 ```cpp
@@ -444,7 +482,7 @@ Phone validation: leading `+`, 8–15 digits (length 9–16). Threshold validati
 2. Select "ESP32 Dev Module"
 3. Set upload speed 921600
 4. Compile and upload
-5. No third-party libraries required (Wire and Preferences are core libraries)
+5. No third-party libraries required (Wire, HardwareSerial, and Preferences are core libraries)
 
 **PlatformIO:**
 ```ini
@@ -458,8 +496,8 @@ monitor_speed = 115200
 **Before upload:**
 - Set `EMS_PHONE_NUMBER` default in config.h if desired, or configure at runtime
   with `SETPHONE +63XXXXXXXXXX` (recommended; saved in NVS)
-- Verify GPIO assignments match your board
-- Verify voice module address/register map matches `VOICE_*` defines
+- Verify GPIO assignments match your board (GPIO32/33 UART1 for VC-02, not default UART1 GPIO9/10)
+- VC-02-Kit: flash English/custom firmware (the CN listing ships Chinese firmware), configure the cancel keyword to output `5A 01 00 00 5B`, power from the 5 V rail (>500 mA, 100 nF at VCC/GND), wire TX1 (pin 12) → GPIO32, GND → GND; GPIO33 → RX1 (pin 13) optional
 - Set serial monitor line ending to Newline to send console commands
 
 ---
@@ -477,8 +515,8 @@ monitor_speed = 115200
 | System hangs | Blocking delay, WDT reset |
 | Buzzer silent | Active vs passive, wiring |
 | Button does not cancel | GPIO4 wiring to GND, active LOW, press ≥ 50 ms, check serial `[CONFIRMATION]` log |
-| Voice never cancels | Boot log `[BOOT] Voice module ...`; address 0x30, power, shared I²C bus, register/keyword ID |
-| Voice module missing at boot | Expected fail-safe: warning logged, button still works; check wiring then reset |
+| Voice never cancels | Check boot log `[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)`; confirm EN/custom firmware flashed, microphone fitted, cancel keyword configured to command ID `0x01`, TX1 pin 12 → GPIO32, common GND, 5 V at VCC (4.5–5.3 V). Verify raw frames with a 3.3 V USB-TTL adapter at 115200 → expect `5A 01 00 00 5B` |
+| Voice module absent/off | Expected fail-safe: no UART frames (no boot probe); button still cancels; check 5 V power, GND, TX1→GPIO32 wiring and UART baud |
 | Battery voltage reads 0/wrong | Divider tap after SW1, GPIO34, R1/R2 100 kΩ, 100 nF, switch ON, compare with multimeter |
 | Serial commands ignored | 115200 baud, Newline line ending, command spelling (`HELP`) |
 | Saved config not persisting | NVS/flash error in `[CFG]` log, flash erase disabled, NVS partition present |
@@ -492,5 +530,5 @@ monitor_speed = 115200
 - millis()-based state timing (blocking waits remain in AT/beep helpers)
 - Configurable parameters in config.h plus NVS runtime settings
 - Boot-time fault detection → ERROR state; runtime SMS failures are logged
-- Phase 2 modules implemented: push button, voice cancellation, battery monitor, serial config
-- Firmware v2.0 compile-verified (PlatformIO); hardware tests NOT TESTED
+- Phase 2 modules implemented: push button, VC-02 UART1 voice cancellation, battery monitor, serial config
+- Firmware v2.1 compile-verified (PlatformIO); hardware tests NOT TESTED

@@ -20,30 +20,33 @@ Develop an IoT-based vehicle impact/collision detection device installed inside 
 | Buzzer — audible warning | Implemented |
 | 15-second emergency confirmation window | Implemented |
 | Push-button cancellation during window (GPIO4, active LOW, 50 ms debounce) | Implemented (Phase 2) |
-| I²C voice recognition/cancellation (address 0x30, optional/fail-safe) | Implemented (Phase 2) |
+| VC-02 offline voice recognition/cancellation over UART1 (GPIO32 RX / GPIO33 TX optional, optional/fail-safe) | Implemented (Phase 2) |
 | Battery voltage monitoring (GPIO34, 100k/100k divider, 1 s sample) | Implemented (Phase 2) |
 | Runtime configuration over USB serial + NVS (`SETPHONE`, `SETTHRESH`, `STATUS`, `HELP`) | Implemented (Phase 2) |
+| VC-02-Kit power from boosted 5 V rail (4.5–5.3 V, >500 mA) with 100 nF decoupling | Implemented (Phase 2) |
 | Automatic SMS if not cancelled | Implemented |
 | GPS location in emergency SMS | Implemented |
 | Operation from Li-Po battery system | Implemented |
 | Weatherproof enclosure installation | Implemented |
 
-> **Status legend:** *Implemented* means implemented in the Phase 2 firmware v2.0 / design documentation. **Physical build and test status: TBD / NEED USER INPUT — no test has been performed yet (see TESTING.md, all tests NOT YET TESTED).** Firmware v2.0 is compile-verified only (see VALIDATION-REPORT.md).
+> **Status legend:** *Implemented* means implemented in the Phase 2 firmware v2.1 / design documentation. **Physical build and test status: TBD / NEED USER INPUT — no test has been performed yet (see TESTING.md, all tests NOT YET TESTED).** Firmware v2.1 is compile-verified only (see VALIDATION-REPORT.md).
 
 ### 1.3 Phase 2 — Previously Deferred Features (Now Included)
 
 | Feature | Status | Notes |
 |---------|--------|-------|
 | Push-button cancellation | **Implemented** | SW2 on GPIO4 to GND, internal pull-up, 50 ms debounce; BOM item 21 |
-| Voice recognition/cancellation | **Implemented** | I²C module at 0x30, generic result-register adapter; BOM item 22; verify module protocol |
-| Microphone/voice command | **Implemented via voice module** | The module provides its own microphone; no separate microphone listed |
+| Voice recognition/cancellation | **Implemented** | **Ai-Thinker VC-02-Kit** on **UART1** (GPIO32 RX ← VC-02 TX1 pin 12; GPIO33 TX optional → RX1 pin 13), 115200 8N1, 3.3 V logic; 5 V supply >500 mA; BOM item 22. Listing's `CN` kit needs English/custom firmware; cancel keyword command ID `0x01` (frame `5A 01 00 00 5B`) |
+| Microphone/voice command | **Implemented via VC-02-Kit** | Requires an electret microphone on MIC+/MIC− — **confirm the Shopee kit includes the microphone**; 8 Ω 2 W speaker only if spoken reply prompts are wanted (not used by the alarm) |
 | Battery voltage monitoring | **Implemented** | 100 kΩ / 100 kΩ divider + 100 nF on switched rail → GPIO34 ADC1_CH6; BOM items 23–24 |
 | Runtime SMS/threshold configuration | **Implemented** | USB serial console + ESP32 NVS (`Preferences`, namespace `vidcfg`) |
 
-Fail-safe behavior: if the voice module is not detected at boot, voice
-cancellation is disabled with a warning and the push button continues to work.
-Cancellation returns the device to monitoring with a fresh 3 s cooldown and
-sends no SMS. Inputs are ignored after the 15 s window.
+Fail-safe behavior: UART has no boot presence probe. If the VC-02 is absent,
+powered off, muted, or sends no frames, the push button continues to work
+(non-fatal). Stale UART bytes/frames are flushed when the confirmation window
+opens; invalid frames are discarded. Cancellation returns the device to
+monitoring with a fresh 3 s cooldown and sends no SMS. Inputs are ignored after
+the 15 s window.
 
 ### 1.4 Out of Scope (Not Included)
 
@@ -54,7 +57,9 @@ sends no SMS. Inputs are ignored after the 15 s window.
 - Wi-Fi cloud dashboard
 - Mobile application / web application
 - Database / external server
-- Speaker (the voice module provides recognition only, not audio output)
+- External audio/PA system or spoken emergency prompts (the VC-02's reply speaker
+  output is optional and not part of this project's alert output — the buzzer is
+  the audible alarm)
 
 These are not part of Phase 2 and remain future-enhancement ideas only.
 
@@ -95,7 +100,7 @@ IMPACT DETECTED?
       ↓
      15-SECOND CONFIRMATION WINDOW
       ↓
-     CANCELLATION? (push button OR voice command)
+     CANCELLATION? (push button OR VC-02 voice command)
      ├── YES → Reset to monitoring (no SMS, fresh 3 s cooldown)
      └── NO
          ↓
@@ -116,18 +121,29 @@ The 15-second confirmation window accepts either of two cancellation inputs:
 
 1. **Push button SW2** on GPIO4 (other terminal to GND, internal pull-up, active
    LOW, 50 ms software debounce + optional 100 nF across the switch).
-2. **I²C voice recognition module** at address 0x30 on the shared GPIO21/22 bus
-   (polled every 100 ms during the window; result register `0x00`; cancel
-   command ID `0x01` — generic adapter, verify against the actual module's
-   datasheet).
+2. **Ai-Thinker VC-02-Kit offline voice module** on **UART1**: VC-02 **TX1
+   (pin 12, 3.3 V logic) → ESP32 GPIO32 (UART1 RX)**; ESP32 GPIO33 (UART1 TX) →
+   VC-02 RX1 (pin 13) is optional and unused by the firmware. UART1 runs at
+   **115200 8N1** and is polled every 100 ms during the window. The module sends
+   5-byte frames `5A <cmd> 00 00 <xor>`; the cancel keyword is configured as
+   command ID `0x01` (`5A 01 00 00 5B`). Wake-word ID `0x00` and all other
+   commands are ignored.
+   - **Power:** VC-02-Kit VCC (pin 1 or 10) from the **boosted 5 V rail**
+     (4.5–5.3 V, supply capable of **>500 mA**), GND (pins 5/9/11) to common GND,
+     plus **100 nF** at VCC–GND (add 100–470 µF bulk if leads are long). Do not
+     power from the ESP32 3.3 V pin or connect the 5 V-level I²C pins.
+   - **Firmware/language:** the Shopee `CN` variant ships with Chinese factory
+     firmware; flash Ai-Thinker's Standard EN or custom English firmware via the
+     voice platform/update tool (not Arduino IDE). Microphone required; 8 Ω 2 W
+     speaker only for spoken reply prompts.
+   - **Fail-safe:** UART cannot be probed at boot. If the module is absent, off,
+     or muted it sends no bytes, and the button still cancels. Stale bytes are
+     flushed when the window opens; malformed frames are discarded.
 
 Either input cancels the alert: red LED and buzzer turn off, green LED turns on,
 no SMS is sent, and a fresh 3 s impact cooldown prevents immediate re-trigger.
 After the 15 s window expires, cancellation inputs are ignored (GPS/SMS/EMERGENCY
 continue normally; only a power cycle resets EMERGENCY).
-
-If the voice module is absent at boot, the firmware logs a warning and disables
-voice cancellation; the push button remains fully functional.
 
 ### 1.8 Impact Detection Requirements
 
@@ -174,10 +190,11 @@ Required considerations:
 
 ### 1.11 UART Requirements
 
-- ESP32 ↔ SIM808 via TTL UART (NOT USB)
-- Avoid UART pins needed by MPU6050 I²C
-- Avoid ESP32 bootstrapping pins
-- Avoid USB/programming serial pins
+- ESP32 ↔ SIM808 via TTL UART2 (GPIO16/17) (NOT USB)
+- ESP32 ↔ VC-02 voice module via TTL **UART1** (remapped to GPIO32 RX / GPIO33 TX); 3.3 V logic; 115200 8N1
+- Avoid default UART1 pins GPIO9/10 (often tied to flash)
+- Avoid UART pins needed by MPU6050 I²C (GPIO21/22)
+- Avoid ESP32 bootstrapping pins and USB/programming serial pins (UART0 GPIO1/3)
 - Final pin assignment in a table
 
 ### 1.12 Power Architecture
@@ -187,9 +204,9 @@ Required considerations:
 - Switched rail feeds **TP4056 B+** and **SIM808 BAT+** (with 1000µF 25V across SIM808 BAT+/BAT−)
 - TP4056 for charging + protection (NOT a 5 V regulator)
 - **Boost converter fed from TP4056 OUT+/OUT−** (XL6009E1 / LM2577-type, set to 5.0 V)
-- Boost output to ESP32 VIN
+- Boost output (5.0 V) to ESP32 VIN and to the VC-02-Kit VCC (pin 1/10); verify >500 mA supply capability and add local 100 nF decoupling (VC-02 draws ~56 mA standby, ~115 mA avg / 232 mA max active at 5 V)
 - SIM808 powered from the switched battery rail (3.5–4.2 V; SIM808 spec is 3.4–4.4 V, peak 2 A)
-- Explicit **ESP32 GND ↔ SIM808 GND** wire for the UART signal ground
+- Explicit **ESP32 GND ↔ SIM808 GND** wire for the SIM808 UART signal ground; explicit **ESP32 GND ↔ VC-02 GND** wire for the voice UART
 - Verify before connecting: polarity, voltage, ground common
 - **Charging requires the main switch ON** (as-built; see WIRING.md 6.4)
 - **Practical empty voltage ≈ 3.6 V** — SIM808 stops below 3.4 V and the XL6009E1 boost is only rated from 3.6 V
@@ -231,10 +248,15 @@ Required considerations:
 > **Note (as-built):** because TP4056 B+ sits after the switch, **charging only works with the main switch ON.** *Optional improvement:* move the TP4056 B+ lead to the battery side (before SW1) to allow charging with the switch off.
 
 #### Step 4: Set Boost Converter Output Voltage
-1. **Do not connect to ESP32 yet.**
+1. **Do not connect to ESP32 or VC-02 yet.**
 2. Power on the system (close switch).
 3. Measure boost converter output with multimeter.
 4. Adjust potentiometer until output reads 5.0V (±0.1V).
+   - This rail will power both the ESP32 VIN and the VC-02-Kit VCC (Step 14):
+     it must stay within **4.5–5.3 V** under load and be capable of **>500 mA**
+     for the voice kit. Datasheet-measured VC-02 draw at 5 V with mic/speaker is
+     ~56 mA standby, ~115 mA average / 232 mA max active; keep DC-DC ripple
+     ≤50 mV. Verify under load after wiring.
 5. Power off before proceeding.
 
 #### Step 5: Connect ESP32 Power
@@ -311,19 +333,49 @@ Required considerations:
 4. With power on, measure GPIO4: idle ≈ 3.3 V (internal pull-up); pressed = 0 V.
 5. Mount SW2 in the 8 mm front-panel hole labeled "CANCEL" (see §14.17).
 
-#### Step 14: I²C Voice Recognition Module (Phase 2)
-1. Verify the module is **3.3 V logic-compatible** (use a level shifter if it is
-   5 V-only; ESP32 inputs are not 5 V tolerant).
-2. Connect module **VCC → ESP32 3.3V** (red) and **GND → ESP32 GND** (black).
-3. Connect module **SDA → ESP32 GPIO21** and **SCL → ESP32 GPIO22** (shared with
-   the MPU6050; addresses 0x30 and 0x68 do not conflict).
-4. Check I²C pull-ups: with both breakouts fitted, total pull-up resistance on
-   SDA/SCL must stay ≥ ~1.0 kΩ (inspect/measure before adding external 4.7 kΩ).
-5. Train/configure the module's **cancel keyword** to return command ID `0x01`
-   from register `0x00` (or adapt `VOICE_I2C_ADDR`, `VOICE_REG_RESULT`,
-   `VOICE_CMD_CANCEL` in firmware to match the module datasheet).
-6. Mount the module near the ESP32 on the reserved ~30×20 mm space (§14.17) so
-   the microphone opening is not blocked.
+#### Step 14: Ai-Thinker VC-02-Kit Voice Module — UART1 + 5 V (Phase 2)
+1. **Confirm kit contents:** VC-02-Kit board, **microphone** (required on
+   MIC+/MIC−), and 8 Ω 2 W speaker on SPK+/SPK− only if spoken reply prompts are
+   wanted. The datasheet packing list shows only the board per bag — confirm the
+   Shopee listing includes a microphone; source one if not.
+2. **Flash the voice firmware before final mounting.** The listing's `CN`
+   variant ships with Chinese factory firmware. Flash Ai-Thinker's Standard EN
+   firmware or build custom English firmware on the Ai-Thinker voice platform
+   (Linux SDK `./build.sh update` → `uni_app_release_update.bin` → flash via the
+   kit's USB/CH340C using `UniOneUpdateTool.exe`). Configure a wake word and a
+   **cancel command with command ID `0x01`**, so the UART output is
+   `5A 01 00 00 5B` (5-byte frame `5A <cmd> 00 00 <xor>`). Not programmable in
+   Arduino IDE; Chinese/English only (no Tagalog).
+3. Power off. Connect **VC-02-Kit VCC (pin 1 or 10)** to the **boosted 5.0 V
+   rail (Boost VOUT+)** with 22 AWG red wire. The rail must measure **4.5–5.3 V**
+   and be capable of **>500 mA**. **Never power the kit from the ESP32 3.3 V
+   pin.** Connect VC-02 **GND (pins 5/9/11)** to **ESP32 GND** with 22 AWG black
+   wire (common ground).
+4. Place a **100 nF** ceramic capacitor (item 24) directly across VC-02 VCC
+   (pin 1 or 10) and GND at the kit. Add a 100–470 µF bulk capacitor near the kit if
+   power leads are long. Keep the kit away from the boost converter's switching
+   node and antenna cables.
+5. **UART1 wiring:** connect **VC-02-Kit pin 12 (TX1, 3.3 V logic) → ESP32
+   GPIO32 (UART1 RX)** (22 AWG green). Optional: connect **ESP32 GPIO33 (UART1
+   TX) → VC-02-Kit pin 13 (RX1)** (22 AWG blue); the firmware never transmits,
+   so this wire is unnecessary — leave it unconnected, and disconnect it if
+   fitted before flashing via the kit's USB port.
+6. **Do not connect** VC-02 I²C pins 16/17 (SCL/SDA) or 5 V-level pins 18/19
+   (SCL_5V/SDA_5V) to the ESP32. The MPU6050 remains the only I²C device on
+   GPIO21/22. Never connect 5 V to ESP32 GPIOs.
+7. Power on with the USB serial console open at 115200. The boot log should show
+   `[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)`
+   followed by `[BOOT] Voice presence is not probed over UART — button cancel
+   always active`. **There is no "detected" message** — UART cannot be probed.
+   `STATUS` reports the UART configuration, not physical presence.
+8. **Bench check:** trigger an impact, wait for the countdown, say the wake word
+   then the configured cancel keyword. Expect `[CONFIRMATION] Cancelled by voice
+   command` with green LED ON and no SMS. If it fails, verify raw frames with a
+   **3.3 V** USB-TTL adapter on TX1/GND at 115200: wake word → `5A 00 00 00 5A`;
+   cancel → `5A 01 00 00 5B`.
+9. Mount the kit on the reserved ~45×40 mm space (§14.17) with the microphone
+   opening facing the front panel and unobstructed, and keep the kit's USB port
+   accessible for future voice-firmware updates.
 
 #### Step 15: Battery Monitor Divider (Phase 2)
 1. Connect **R1 (100 kΩ, 1%)** from the **switched rail** (SW1 output / SIM808
@@ -365,7 +417,7 @@ Required considerations:
 | Buzzer | 12 × 12 × 8 | Panel-mount, 6-8mm hole |
 | Rocker Switch | 15 × 10 × 12 | Panel-mount, 12mm hole |
 | Cancel Push Button SW2 (Phase 2) | 12 × 12 × 10 | Panel-mount, 8mm hole |
-| I²C Voice Module (Phase 2) | 30 × 20 × 8 | Near ESP32; microphone opening unobstructed |
+| Ai-Thinker VC-02-Kit Voice Module (Phase 2) | 42.2 × 35.6 × ~12 | DIP-19 dev board; near ESP32; kit USB accessible for flashing; microphone opening unobstructed; 5 V VCC + 100 nF |
 | Battery Divider R1/R2/C1 (Phase 2) | 15 × 10 × 5 | 2× 100 kΩ + 100 nF near ESP32 GPIO34 |
 | Wiring harness | Variable | Allow space for cable routing |
 
@@ -420,7 +472,7 @@ Using bottom-left of internal space as origin (0,0), dimensions in mm:
 | USB-C (ESP32) | 50 | 10 | - | Cutout in left wall |
 | USB-C (TP4056) | 20 | 10 | - | Cutout in left wall (or shared) |
 | Cancel Push Button SW2 | 55 | 130 | 10 | Panel-mount, 8mm front hole |
-| Voice Module (Phase 2) | 85 | 75 | 8 | Adhesive/standoff near ESP32 |
+| VC-02-Kit Voice Module (Phase 2) | 80 | 70 | 12 | Standoffs/adhesive near ESP32; keep microphone away from buzzer/boost; USB accessible |
 | Battery Divider (Phase 2) | 45 | 40 | 5 | Small perfboard near ESP32 |
 
 #### 14.5 Mounting Hole Pattern
@@ -437,6 +489,7 @@ Using bottom-left of internal space as origin (0,0), dimensions in mm:
 - Buzzer: 6-8mm hole + sound holes (3-4mm × 4-6)
 - Rocker Switch: 12mm × 8mm rectangular (or per switch spec)
 - Cancel Push Button SW2: 8mm hole (check switch body) — front panel
+- VC-02 microphone opening: 2–3 mm acoustic hole or dedicated microphone mount on the front panel with water-resistant membrane/labyrinth (do not seal the microphone behind solid plastic); module sits inside with leads kept short
 - USB-C ports: 9mm × 7mm rectangular
 - Antenna cables: 3-4mm holes for cable pass-through
 
@@ -558,6 +611,7 @@ USB cables: Strain relief at exit point
 - **ESP32 USB:** Accessible through side port
 - **TP4056 USB:** Accessible for charging
 - **Debug header:** Optional 4-pin header inside for serial debug
+- **VC-02 kit access:** Mount so the kit's USB port and microphone are reachable before the lid is sealed (needed for voice-firmware flashing and diagnostics); no external cutout is required if the board can be unmounted for updates
 
 #### 14.16 Dimension Verification
 
@@ -575,8 +629,15 @@ USB cables: Strain relief at exit point
 Reserve/plan space for the implemented Phase 2 hardware:
 - **Cancel push button SW2:** 8mm hole on front panel, left of/near Green LED,
   labeled "CANCEL"; wired to GPIO4 and GND (Step 13)
-- **I²C voice module:** ~30×20mm PCB space near ESP32; microphone opening facing
-  the front panel (not sealed behind solid plastic) so voice commands are picked up
+- **Ai-Thinker VC-02-Kit voice module:** ~45×40mm PCB space near ESP32 with the
+  **5 V boost rail** and 100 nF decoupling at VCC/GND; UART1 TX1 pin 12 → GPIO32
+  (GPIO33 → RX1 pin 13 optional); microphone opening facing the front panel (not
+  sealed behind solid plastic) so voice commands are picked up; keep the
+  microphone separated from the buzzer and boost converter and keep the kit USB
+  port accessible for firmware updates
+- **VC-02 microphone/speaker:** microphone required (usually a small electret on
+  a short lead — mount at the front-panel acoustic opening); 8 Ω 2 W speaker is
+  optional and only for spoken reply prompts (not part of the alarm)
 - **Battery divider:** 2× 100 kΩ resistors + 100 nF capacitor on a small perfboard
   near ESP32 GPIO34/GND; keep leads short and away from antenna cables
 - **Optional hardware debounce capacitor:** 100 nF across SW2 terminals
@@ -610,7 +671,7 @@ Reserve/plan space for the implemented Phase 2 hardware:
 - [ ] Center of gravity stable
 - [ ] Mounting holes for vehicle attachment (external brackets)
 - [ ] **Phase 2:** SW2 panel-mounted and accessible from front panel
-- [ ] **Phase 2:** voice module microphone opening unobstructed
+- [ ] **Phase 2:** VC-02-Kit mounted with 5 V power, 100 nF at VCC/GND, TX1→GPIO32, GND common, microphone opening unobstructed, USB reachable for flashing
 - [ ] **Phase 2:** battery divider secured, GPIO34 ≤ 2.1 V, 100 nF fitted
 - [ ] **Phase 2:** USB serial port accessible for configuration commands
 
@@ -640,7 +701,7 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 | **Red LED (Impact)** | Implemented | ON + flashing during countdown |
 | **Buzzer Warning** | Implemented | Beeps on impact, pattern during countdown |
 | **Push-Button Cancellation** | Implemented (Phase 2) | Press SW2 during countdown → green LED ON, red/buzzer OFF, no SMS |
-| **Voice Cancellation** | Implemented (Phase 2) | Say configured cancel keyword during countdown → same cancel behavior |
+| **Voice Cancellation** | Implemented (Phase 2) | VC-02-Kit on UART1; say wake word + configured cancel keyword during countdown → same cancel behavior (requires EN/custom firmware; CN kit default is Chinese) |
 | **Battery Voltage Monitor** | Implemented (Phase 2) | Serial `[BAT]` line; `STATUS` command shows voltage and LOW flag |
 | **Runtime Configuration** | Implemented (Phase 2) | Serial console `SETPHONE +63...`, `SETTHRESH 2.5`, `STATUS`, `HELP` (saved in NVS) |
 | **GPS Acquisition** | Implemented | After 15 s, GPS fix shown on serial |
@@ -656,7 +717,7 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 | **Mobile App / Dashboard** | Not in scope | Not required |
 | **Telegram / Cloud** | Not in scope | No internet connectivity |
 | **LCD / OLED Display** | Not in scope | Not in BOM |
-| **Speaker / Audio Output** | Not in scope | Voice module handles recognition only |
+| **Speaker / Audio Output** | Not in scope | Alarm uses the separate buzzer; VC-02 optional reply speaker is not used for emergency prompts |
 
 #### 17.4 Demo Script for Defense
 
@@ -666,7 +727,9 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 - Ensure the pack is charged and the EMS number is configured (`STATUS` over USB serial)
 - Close main power switch
 - Show serial monitor: BOOT → SELF_TEST → MONITORING, plus Phase 2 boot lines
-  (`[BOOT] Voice module ...`, `[CFG] ...`, `[BAT] Pack voltage: ...`)
+  (`[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)`,
+  `[BOOT] Voice presence is not probed over UART — button cancel always active`,
+  `[CFG] ...`, `[BAT] Pack voltage: ...`)
 - Green LED ON, Red LED OFF, buzzer silent
 
 ##### 2. Normal Monitoring (30 sec)
@@ -675,7 +738,7 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 - Dynamic magnitude ~0.0g
 - No impact detection
 - Type `STATUS` and show state, threshold, masked phone, battery voltage, voice
-  module presence, GPS fix
+  UART configuration (no presence probe), GPS fix
 
 ##### 3. Impact Detection (1 min)
 - Tap/shake device firmly (simulate impact)
@@ -691,8 +754,10 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 - **Demo 4a — Button cancel:** short-shake again and press SW2 during the
   countdown → serial shows `[CONFIRMATION] Cancelled by push button`; red LED and
   buzzer stop, green LED returns, **no SMS sent**
-- **Demo 4b — Voice cancel:** short-shake again and speak the trained cancel
-  keyword → serial shows `[CONFIRMATION] Cancelled by voice command`; same reset
+- **Demo 4b — Voice cancel:** short-shake again, say the wake word and then the
+  configured cancel keyword (EN/custom firmware required) during the countdown →
+  serial shows `[CONFIRMATION] Cancelled by voice command`; same reset. Confirm the
+  VC-02 microphone is unobstructed and the kit is powered from 5 V.
 - **Demo 4c — Timeout:** short-shake again and do not cancel → countdown reaches
   `0 s remaining` and proceeds to GPS acquisition
 
@@ -740,24 +805,26 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 2. **State Machine Architecture:**
    - State machine timed with `millis()` (blocking waits only in AT/beep helpers)
    - Clear states: BOOT → MONITORING → IMPACT_DETECTED → CONFIRMATION_WINDOW → GPS_ACQUISITION → SMS_SENDING → EMERGENCY
-   - Confirmation window accepts push-button or voice cancellation and returns to MONITORING
+   - Confirmation window accepts push-button or VC-02 UART voice cancellation and returns to MONITORING
 
 3. **Power Architecture:**
    - 1S2P Li-Po parallel (4000 mAh total)
    - TP4056 for charging only (NOT 5V regulator)
-   - Boost converter (XL6009) to 5.0V for ESP32 VIN
+   - Boost converter (XL6009) to 5.0V for ESP32 VIN and VC-02-Kit VCC (4.5–5.3V, >500mA capability; 100 nF at the kit)
    - SIM808 powered directly from battery (3.7V)
+   - VC-02-Kit draws ~56 mA standby / ~115 mA avg / 232 mA max active at 5 V with mic/speaker (datasheet); voice wake does not work from hibernation
    - Phase 2 battery monitor: 100 kΩ/100 kΩ divider + 100 nF on switched rail → GPIO34; low-battery warning below 3.60 V
 
 4. **Communication:**
-   - MPU6050 and I²C voice module share GPIO21/22 (addresses 0x68 and 0x30)
+   - MPU6050 via I²C on GPIO21/22 (0x68) — the only I²C device
+   - VC-02-Kit voice via UART1 on GPIO32 RX / GPIO33 TX (optional) at 115200 8N1, 3.3V logic; 5-byte frame `5A <cmd> 00 00 <xor>`, cancel ID 0x01
    - SIM808 via UART2 (GPIO16/17) at 115200 baud
    - SMS text mode, GPS via AT+CGNSINF
    - USB serial console at 115200 baud for runtime configuration (NVS persistence)
 
 5. **Safety Features:**
-   - 15-second cancellation window with push button (50 ms debounce) or voice keyword
-   - Voice module absence is non-fatal (button still works)
+   - 15-second cancellation window with push button (50 ms debounce) or VC-02 UART voice frame (`5A 01 00 00 5B`)
+   - UART has no boot presence probe; absent/off/muted VC-02 sends no frames and is non-fatal (button still works); stale bytes flushed at window entry; malformed frames discarded
    - GPS timeout (30s) with fallback message
    - SMS retry (3 attempts, 2 s apart); invalid/missing number skips SMS with log and still enters EMERGENCY
    - No explicit watchdog configuration — ESP32 Arduino core defaults apply
@@ -778,7 +845,7 @@ Show the physical prototype:
    - ESP32 38-pin Development Board with Terminal Block
    - MPU6050 breakout
    - SIM808 module
-   - I²C voice module (address 0x30)
+   - Ai-Thinker VC-02-Kit offline voice module (UART1 GPIO32/33) + microphone
    - Battery divider (2× 100 kΩ + 100 nF)
    - Boost converter
    - TP4056 charger
@@ -797,20 +864,21 @@ Prepare/show calibration data (record actual values — do not pre-fill):
 #### 17.8 Known Limitations (Honest Assessment)
 
 1. **Cancellation only during the 15 s window** — button/voice ignored once GPS/SMS/EMERGENCY starts
-2. **Voice module protocol is a generic adapter** — actual module register map/keyword ID must be verified
+2. **VC-02 voice requires English/custom firmware** — the listing's `CN` kit ships Chinese factory firmware; English or custom keywords must be flashed via Ai-Thinker's voice platform/update tool (not Arduino IDE; no Tagalog). A wake word plus command word is required; the cancel keyword must output command ID `0x01` (`5A 01 00 00 5B`)
 3. **GPS requires sky view** — indoor demo will show "GPS unavailable (no fix)"
 4. **SIM card must have load/coverage** — SMS fails without network; no valid EMS number skips SMS with log
 5. **Threshold calibrated for specific vehicle** — needs re-tuning per vehicle (runtime `SETTHRESH` available)
 6. **Battery reading is approximate** — ESP32 ADC accuracy not yet verified against multimeter (TESTING.md P5)
-7. **No deep sleep** — continuous operation, GPS powered at boot; current draw **NOT MEASURED** (rough estimate 200–300 mA at the pack — UNVERIFIED)
+7. **No deep sleep** — continuous operation, GPS powered at boot; VC-02 adds ~56 mA at 5 V in standby (232 mA max active); total current draw **NOT MEASURED** (rough estimate 200–300 mA at the pack — UNVERIFIED)
 8. **No low-battery shutdown** — warning only; below ~3.6 V behavior is unverified (F10)
+9. **VC-02 safety/power** — supply must deliver >500 mA at 4.5–5.3 V; keep 5 V I²C pins unconnected; verify 5 V rail under load and microphone placement in vehicle noise (UART has no presence probe)
 
 #### 17.9 Q&A Preparation
 
 | Question | Answer |
 |----------|--------|
-| "How do you cancel a false alarm?" | Press SW2 or speak the configured cancel keyword during the 15 s confirmation window; returns to monitoring with no SMS |
-| "What if the voice module fails?" | Boot probe detects absence, logs a warning, disables voice cancel; push button still works |
+| "How do you cancel a false alarm?" | Press SW2 or say the wake word + cancel keyword (VC-02 UART1) during the 15 s confirmation window; returns to monitoring with no SMS |
+| "What if the voice module fails?" | UART has no boot probe; an absent/off/muted VC-02 sends no frames, so voice cancel is simply inactive and the push button still works (non-fatal). Check 5 V supply, GND, TX1→GPIO32, EN/custom firmware and mic |
 | "What if GPS fails?" | Sends SMS with "GPS unavailable (no fix)" after the 30 s timeout |
 | "How accurate is impact detection?" | Threshold-based impact detection (\|√(x²+y²+z²)−1g\| > 2.5 g default + 3-sample persistence); accuracy is **NOT YET VALIDATED** — it must be calibrated per vehicle (TESTING.md §9.5) |
 | "Can it detect rollover?" | Not in Phase 2; gyroscope data available for future work |
@@ -826,7 +894,7 @@ Prepare/show calibration data (record actual values — do not pre-fill):
 - Pre-charge batteries before demo
 - Test GPS fix beforehand (cold start can take 30s)
 - Configure the EMS number (`SETPHONE`) and threshold (`SETTHRESH`) before the demo; avoid showing the real phone number on screen
-- Test button and voice cancellation separately before the demo
+- Test button and VC-02 voice cancellation (wake word + cancel keyword; EN/custom firmware, microphone working) separately before the demo
 - Bring backup USB cable and power bank
 - Prepare slides showing block diagram, state machine, calibration data
 
@@ -836,14 +904,14 @@ Prepare/show calibration data (record actual values — do not pre-fill):
 hardware testing — see TESTING.md):
 - Detects impacts with a calibrated, persistence-checked algorithm
 - Warns with LED + buzzer for 15 seconds
-- Accepts push-button or voice cancellation and returns to monitoring without SMS
+- Accepts push-button or VC-02 UART voice cancellation and returns to monitoring without SMS
 - Monitors battery voltage and warns on serial below 3.60 V
 - Supports runtime configuration of phone/threshold over USB serial with NVS persistence
 - Acquires GPS location
 - Sends emergency SMS with location
 - Handles GPS/network/number failures with documented fallbacks
 
-**Current status: NOT YET TESTED on hardware.** Firmware v2.0 is compile-verified
+**Current status: NOT YET TESTED on hardware.** Firmware v2.1 is compile-verified
 with PlatformIO only. Every claim above must be confirmed with the test procedures
 in TESTING.md before it is presented as working.
 
@@ -862,7 +930,7 @@ in TESTING.md before it is presented as working.
 | H5 | Grove LED Red | ☐ | Panel mounted |
 | H6 | Li-Po 3.7V 2000mAh ×2 | ☐ | Matched voltage <0.1V |
 | H7 | TP4056 USB-C Charger | ☐ | Protection IC verified |
-| H8 | Boost Converter XL6009E1 | ☐ | Set to 5.0V |
+| H8 | Boost Converter XL6009E1 | ☐ | Set to 5.0V; verify >500mA capability for ESP32 + VC-02 |
 | H9 | Buzzer | ☐ | Type: active/passive |
 | H10 | Mini Rocker Switch | ☐ | DC rated |
 | H11 | Tinned Copper Wire (spool) | ☐ | Various AWG |
@@ -872,9 +940,9 @@ in TESTING.md before it is presented as working.
 | H15 | Dupont Wire Kit | ☐ | Prototyping |
 | H16 | TNT SIM Card (registered) | ☐ | Balance + coverage |
 | H17 | Cancel Push Button SW2 (Phase 2) | ☐ | Normally-open, 8 mm panel hole |
-| H18 | I²C Voice Module 0x30 (Phase 2) | ☐ | 3.3 V logic; verify register map/keyword ID |
+| H18 | Ai-Thinker VC-02-Kit voice module + microphone (Phase 2) | ☐ | 5 V supply >500mA; UART1 3.3 V logic; EN/custom firmware; cancel frame `5A 01 00 00 5B`; confirm mic included |
 | H19 | 100 kΩ 1% Resistors ×2 (Phase 2) | ☐ | Battery divider R1/R2 |
-| H20 | 100 nF Ceramic Capacitors ×2 (Phase 2) | ☐ | ADC filter C1 + optional SW2 debounce |
+| H20 | 100 nF Ceramic Capacitors ×3 (Phase 2) | ☐ | ADC filter C1 + optional SW2 debounce + VC-02 VCC–GND decoupling |
 
 #### 19.2 Power Architecture Checklist
 
@@ -883,7 +951,7 @@ in TESTING.md before it is presented as working.
 | P1 | Battery pack voltage | ☐ | _____ V |
 | P2 | Cell voltage match | ☐ | Δ = _____ V |
 | P3 | Boost converter output (no load) | ☐ | _____ V |
-| P4 | Boost output under ESP32 load | ☐ | _____ V |
+| P4 | Boost output under ESP32 + VC-02 load (4.5–5.3 V, >500 mA capable) | ☐ | _____ V |
 | P5 | SIM808 supply voltage | ☐ | _____ V |
 | P6 | TP4056 charge voltage | ☐ | _____ V |
 | P7 | TP4056 charge current | ☐ | _____ mA |
@@ -892,6 +960,7 @@ in TESTING.md before it is presented as working.
 | P10 | No short circuits (power rails) | ☐ | |
 | P11 | Battery divider midpoint at GPIO34 (≤ 2.1 V at 4.2 V pack) | ☐ | _____ V |
 | P12 | GPIO34 reading matches pack/2 (power off: R1≈R2≈100 kΩ) | ☐ | R1=_____ Ω R2=_____ Ω |
+| P13 | VC-02-Kit VCC at 5 V rail under load (4.5–5.3 V); 100 nF at VCC–GND | ☐ | _____ V |
 
 #### 19.3 Wiring Checklist
 
@@ -924,20 +993,21 @@ in TESTING.md before it is presented as working.
 | W25 | ESP32 GPIO4 → SW2 terminal 1 | ☐ | _____ |
 | W26 | SW2 terminal 2 → ESP32 GND | ☐ | _____ |
 | W27 | 100 nF across SW2 terminals (optional debounce) | ☐ | _____ |
-| W28 | ESP32 GPIO21 → Voice Module SDA (shared with MPU6050) | ☐ | _____ |
-| W29 | ESP32 GPIO22 → Voice Module SCL (shared with MPU6050) | ☐ | _____ |
-| W30 | ESP32 3.3V → Voice Module VCC (3.3 V logic verified) | ☐ | _____ |
-| W31 | ESP32 GND → Voice Module GND | ☐ | _____ |
+| W28 | VC-02-Kit TX1 (pin 12) → ESP32 GPIO32 (UART1 RX) | ☐ | _____ |
+| W29 | ESP32 GPIO33 (UART1 TX) → VC-02-Kit RX1 (pin 13, optional/unused) | ☐ | _____ |
+| W30 | Boost VOUT+ 5.0V → VC-02-Kit VCC (pin 1 or 10), >500 mA rail | ☐ | _____ |
+| W31 | VC-02-Kit GND (pins 5/9/11) → ESP32 GND | ☐ | _____ |
 | W32 | SW1 output (switched rail) → R1 100 kΩ → GPIO34 junction | ☐ | _____ |
 | W33 | GPIO34 junction → R2 100 kΩ → ESP32 GND | ☐ | _____ |
 | W34 | GPIO34 junction → C1 100 nF → ESP32 GND | ☐ | _____ |
+| W35 | VC-02-Kit VCC (pin 1 or 10) → 100 nF → GND (at kit; optional 100–470 µF bulk) | ☐ | _____ |
 
 #### 19.4 Software Checklist
 
 | # | Item | Verified | Notes |
 |---|------|----------|-------|
 | S1 | ESP32 board package installed | ☐ | Version: _____ |
-| S2 | Firmware compiled (no errors) | ☐ | v2.0 Phase 2 |
+| S2 | Firmware compiled (no errors) | ☐ | v2.1 Phase 2 |
 | S3 | EMS phone configured (`SETPHONE` saved in NVS or `EMS_PHONE_NUMBER`) | ☐ | Masked: +63******____ |
 | S4 | GPIO pins match hardware | ☐ | Verified in config.h |
 | S5 | MPU6050 init successful | ☐ | Serial: "MPU6050 OK" |
@@ -954,7 +1024,7 @@ in TESTING.md before it is presented as working.
 | S16 | Emergency state entered | ☐ | After SMS |
 | S17 | Power cycle resets to monitoring | ☐ | |
 | S18 | Push-button cancellation works (no SMS) | ☐ | Serial: "Cancelled by push button" |
-| S19 | Voice module detected at boot (or absent warning) | ☐ | Serial: "[BOOT] Voice module ..." |
+| S19 | VC-02 UART boot log shown (no presence probe); EN/custom firmware + cancel keyword frame confirmed | ☐ | Serial: "[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)"; USB-TTL: `5A 01 00 00 5B` |
 | S20 | Voice cancellation works (no SMS) | ☐ | Serial: "Cancelled by voice command" |
 | S21 | Battery voltage shown in boot/STATUS, matches multimeter | ☐ | Pack _____ V, STATUS _____ V |
 | S22 | Low-battery warning below 3.60 V (bench supply) | ☐ | Serial: "[BAT] LOW BATTERY" |
@@ -980,6 +1050,7 @@ in TESTING.md before it is presented as working.
 | M13 | Silicone sealant applied | ☐ | All penetrations |
 | M14 | Enclosure closes fully | ☐ | No pressure on components |
 | M15 | Screws torqued evenly | ☐ | Gasket compressed |
+| M16 | VC-02 microphone opening unobstructed; kit USB reachable for flashing | ☐ | Not behind solid plastic; separate from buzzer/boost |
 
 #### 19.6 Integration Test Results
 
@@ -1002,8 +1073,8 @@ date for each; never mark a box PASS without a real observation.
 | T12: Enclosure IP65 (spray test) | ☐ ☐ | Optional |
 | P1: Push-button cancel during window | ☐ ☐ | No SMS; green LED ON |
 | P2: Button debounce / bounce rejection | ☐ ☐ | Contact bounce does not cancel |
-| P3: Voice cancel during window | ☐ ☐ | No SMS; green LED ON |
-| P4: Voice module absent at boot (fail-safe) | ☐ ☐ | Warning logged; button works |
+| P3: VC-02 voice cancel during window (wake word + cancel keyword) | ☐ ☐ | No SMS; green LED ON; `Cancelled by voice command` |
+| P4: VC-02 absent/off (fail-safe) | ☐ ☐ | No UART frames (no probe); button still works |
 | P5: Battery voltage accuracy vs multimeter | ☐ ☐ | Multimeter _____ V / STATUS _____ V |
 | P6: Low-battery warning below 3.60 V | ☐ ☐ | `[BAT] LOW BATTERY` |
 | P7: Serial config persists across reboot (NVS) | ☐ ☐ | SETPHONE / SETTHRESH |
@@ -1074,11 +1145,13 @@ ________________________________________________________________
 | Parameter | Value | Location |
 |-----------|-------|----------|
 | ESP32 GPIO (SDA/SCL) | 21 / 22 | config.h |
-| ESP32 GPIO (UART2 RX/TX) | 16 / 17 | config.h |
+| ESP32 GPIO (UART2 RX/TX — SIM808) | 16 / 17 | config.h |
+| ESP32 GPIO (UART1 RX/TX — VC-02) | 32 / 33 (TX optional) | config.h |
 | ESP32 GPIO (Green/Red/Buzzer) | 18 / 19 / 25 | config.h |
 | ESP32 GPIO (Cancel Button) | 4 (INPUT_PULLUP, active LOW) | config.h |
 | ESP32 GPIO (Battery ADC) | 34 (ADC1_CH6, input-only) | config.h |
-| I²C Voice Module Address | 0x30 (shared bus) | config.h |
+| VC-02 UART1 / 5 V supply | 115200 8N1, 3.3 V logic; 5.0 V (4.5–5.3 V), >500 mA; 100 nF at VCC–GND | BOM item 22 / WIRING §6.10 |
+| VC-02 voice frame / cancel ID | `5A <cmd> 00 00 <xor>`; cancel = `5A 01 00 00 5B` (command `0x01`) | FIRMWARE §8.4 |
 | IMPACT_THRESHOLD_G | _______ g (default 2.5 g) | NVS `SETTHRESH` / config.h |
 | IMPACT_PERSISTENCE | 3 samples | config.h |
 | IMPACT_COOLDOWN_MS | 3000 ms | config.h |
@@ -1089,18 +1162,18 @@ ________________________________________________________________
 | BATTERY_DIVIDER_RATIO | 2.0 (100k/100k) | config.h |
 | BATTERY_WARN_MV | 3600 mV | config.h |
 | EMS Phone Number | `SETPHONE` (NVS) / `EMS_PHONE_NUMBER` | config.h |
-| Boost Converter Output | 5.00 V | Measured |
+| Boost Converter Output | 5.00 V (shared ESP32 VIN + VC-02 VCC; 4.5–5.3 V, >500 mA) | Measured |
 | Battery Pack (1S2P) | 3.7V / 4000mAh | BOM |
 | SIM808 Supply | 3.5-4.2 V | Direct from battery |
 
 #### 19.12 First Test to Perform After Assembly
 
-**Electrical Tests (E1–E11)** (Section 9.2) before any firmware upload, then the
-Phase 2 checks (P11–P12, W25–W34, S18–S24, P1–P9).
+**Electrical Tests (E1–E15)** (Section 9.2) before any firmware upload, then the
+Phase 2 checks (P11–P13, W25–W35, S18–S24, P1–P9).
 
 **Then:** follow the calibration procedure (TESTING.md §9.5) using the serial monitor → Record stationary data → Verify magnitude ≈ 1.0 g and dynamic ≈ 0.0 g at rest (self-test passes).
 
-**Then:** Upload full firmware v2.0 → Open serial monitor at 115200 baud → Power on → Verify state sequence: BOOT → SELF_TEST → MONITORING → Green LED ON; run `STATUS` and configure `SETPHONE` / `SETTHRESH`; test button and voice cancellation, battery reading, and low-battery warning before running the T/P test matrix.
+**Then:** Upload full firmware v2.1 → Open serial monitor at 115200 baud → Power on → Verify state sequence: BOOT → SELF_TEST → MONITORING → Green LED ON; run `STATUS` and configure `SETPHONE` / `SETTHRESH`; test button and VC-02 voice cancellation (EN/custom firmware; wake word + cancel keyword), battery reading, and low-battery warning before running the T/P test matrix.
 
 ---
 

@@ -7,8 +7,9 @@
 
 ```mermaid
 flowchart TD
-    POWER["POWER ON"] --> INIT["🔧 SYSTEM INIT<br/>GPIO, ADC, I²C, UART, NVS config"]
-    INIT --> CHECK_MPU["📋 CHECK MPU6050"]
+    POWER["POWER ON"] --> INIT["🔧 SYSTEM INIT<br/>GPIO, ADC, I²C MPU6050, UART2 SIM808,<br/>UART1 VC-02, NVS config"]
+    INIT --> VOICE_INIT["🔎 INIT VC-02 UART1 (GPIO32 RX / GPIO33 TX)<br/>115200 8N1 — no boot probe; button always active"]
+    VOICE_INIT --> CHECK_MPU["📋 CHECK MPU6050"]
     CHECK_MPU -->|FAIL| ERROR["WARNING ERROR"]
     CHECK_MPU -->|OK| CALIB["📐 CALIBRATE BIAS<br/>(device still, final orientation)"]
     CALIB --> CHECK_SIM["📋 CHECK SIM808"]
@@ -17,7 +18,6 @@ flowchart TD
     CHECK_GPS -->|FAIL| MONITOR_WARN["⚠ GPS power-on failed — continue"]
     MONITOR_WARN --> MONITOR
     CHECK_GPS -->|OK| MONITOR["🟢 NORMAL MONITORING<br/>GREEN LED ON"]
-    VOICE_PROBE["🔎 PROBE VOICE MODULE 0x30<br/>(absent → warning, button still active)"] -.-> MONITOR
 
     MONITOR --> READ_MPU["📖 Read MPU6050 @100Hz"]
     READ_MPU --> COMPUTE["📐 Compute Magnitude<br/>√(x²+y²+z²)"]
@@ -28,7 +28,7 @@ flowchart TD
     IMPACT -->|YES| RED_ON["🔴 RED LED ON"]
     RED_ON --> BUZZER_WARN["🔊 BUZZER WARNING"]
     BUZZER_WARN --> COUNTDOWN["15s CONFIRMATION WINDOW"]
-    COUNTDOWN --> CANCEL_INPUTS{"CANCELLED?<br/>Push button OR voice command"}
+    COUNTDOWN --> CANCEL_INPUTS{"CANCELLED?<br/>Push button OR VC-02 UART frame<br/>(5A 01 00 00 5B)"}
     CANCEL_INPUTS -->|YES| RESET["🔄 RESET TO MONITORING<br/>fresh 3 s cooldown, no SMS"]
     RESET --> MONITOR
 
@@ -58,7 +58,7 @@ stateDiagram-v2
     MONITORING --> IMPACT_DETECTED : impact detected
     IMPACT_DETECTED --> CONFIRMATION_WINDOW : start countdown
 
-    CONFIRMATION_WINDOW --> MONITORING : cancelled (button or voice)
+    CONFIRMATION_WINDOW --> MONITORING : cancelled (button or VC-02 voice)
     CONFIRMATION_WINDOW --> GPS_ACQUISITION : timeout 15s
 
     GPS_ACQUISITION --> SMS_SENDING : fix acquired or timeout
@@ -131,17 +131,25 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    CONFIRM["15s CONFIRMATION WINDOW<br/>RED LED flashing, buzzer chirping"] --> BTN{"Push button pressed?<br/>GPIO4 stable LOW ≥ 50 ms"}
+    CONFIRM["15s CONFIRMATION WINDOW<br/>RED LED flashing, buzzer chirping"] --> FLUSH["On window entry: flush stale UART RX bytes<br/>reset voice frame parser"]
+    FLUSH --> BTN{"Push button pressed?<br/>GPIO4 stable LOW ≥ 50 ms"}
     BTN -->|YES| CANCEL["CANCELLED<br/>log reason, cooldown 3 s"]
-    BTN -->|NO| VOICEP{"Voice module present?<br/>poll every 100 ms"}
+    BTN -->|NO| VOICEP{"VC-02 UART1 byte available?<br/>polled every 100 ms"}
     VOICEP -->|NO| TIMEOUT{"15 s elapsed?"}
-    VOICEP -->|YES| CMD{"Result register == cancel ID?"}
+    VOICEP -->|YES| FRAME{"Valid 5-byte frame?<br/>5A cmd 00 00 XOR(first 4 bytes)"}
+    FRAME -->|NO| TIMEOUT
+    FRAME -->|YES| CMD{"cmd == cancel ID 0x01?"}
     CMD -->|YES| CANCEL
     CMD -->|NO| TIMEOUT
     TIMEOUT -->|NO| CONFIRM
     TIMEOUT -->|YES| GPS_ACQ["📡 GPS ACQUISITION"]
     CANCEL --> MONITOR["🟢 RESET TO MONITORING<br/>RED LED OFF, BUZZER OFF, GREEN LED ON<br/>NO SMS"]
 ```
+
+Invalid-checksum frames and commands other than `0x01` (including wake-word ID
+`0x00`) are discarded, and the parser resynchronizes on the next `0x5A` start
+byte. An absent, powered-off, or muted VC-02 simply never produces bytes, so the
+button remains the guaranteed cancel input.
 
 ---
 
@@ -153,7 +161,7 @@ timeline
     section Impact Detected
       RED LED ON : 0s
       BUZZER WARNING : 0s - 15s
-      COUNTDOWN : 15s (button / voice can cancel)
+      COUNTDOWN : 15s (button / VC-02 voice can cancel)
     section Cancelled
       RESET : any time before 15s
       MONITORING : green LED ON, no SMS
@@ -195,5 +203,5 @@ flowchart TD
 - Modular architecture (sensor, communication, peripheral modules)
 - millis()-based state timing (blocking waits only in AT/beep helpers)
 - Configurable parameters in config.h plus NVS runtime settings
-- Fault tolerance for sensor/communication failures; voice module optional
+- Fault tolerance for sensor/communication failures; VC-02 voice module optional/fail-safe (UART cannot be probed; no frames = voice inactive, button still works)
 - Phase 2 cancellation, battery monitoring, and serial configuration flows integrated
