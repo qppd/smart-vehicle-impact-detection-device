@@ -1,4 +1,5 @@
 # Software Stack & Firmware Architecture
+
 ## IoT-Based Vehicle Impact Detection System
 
 ---
@@ -192,16 +193,17 @@ graph TB
   reads ~1.0 g
 
 **Impact Detection:**
+
 ```cpp
 bool detectImpact() {
   if (millis() - lastImpactTime < IMPACT_COOLDOWN_MS) {
     impactConsecutiveCount = 0;
     return false;
   }
-  
+
   // dynamicMagnitude = |√(x²+y²+z²) − 1 g|, computed in readMPU6050()
   float dynamicMag = accelData.dynamicMagnitude;
-  
+
   if (dynamicMag > impactThresholdG) {   // runtime threshold (NVS, default 2.5 g)
     impactConsecutiveCount++;
     if (impactConsecutiveCount >= IMPACT_PERSISTENCE) {
@@ -230,7 +232,8 @@ bool detectImpact() {
 7. `AT+CGNSINF` → parse latitude/longitude
 
 **SMS Sending:**
-```
+
+```text
 AT+CMGF=1
 AT+CMGS="+63XXXXXXXXXX"
 > EMERGENCY ALERT...
@@ -257,7 +260,8 @@ See full guide in original documentation set:
 ### 7.9 SIM808 GPS Guide
 
 **GPS Initialization:**
-```
+
+```text
 AT+CGNSPWR=1          // Enable GPS power
 AT+CGNSSEQ="RMC"      // Set NMEA output (optional)
 // Wait for fix (firmware polls every 2s)
@@ -265,9 +269,11 @@ AT+CGNSINF            // Get GPS info
 ```
 
 **Parsing AT+CGNSINF:**
-```
+
+```text
 +CGNSINF: <run_status>,<fix_status>,<utc>,<lat>,<lon>,<alt>,<speed>,<course>,<fix_mode>,...
 ```
+
 - fix_status = 1 → valid fix
 - lat/long in DD.dddddd format
 
@@ -296,15 +302,18 @@ this build**) — the GPS is powered at boot so fixes are normally warm by alert
 - Phone printed masked in logs/status (`+63******1234`)
 
 **Message Format:**
-```
+
+```text
 EMERGENCY ALERT: possible vehicle impact.
 Lat: <lat>, Lon: <lon>
 https://maps.google.com/?q=<lat>,<lon>
 ```
+
 (≤160 characters — sent as a single SMS; the maps link is never truncated)
 
 **GPS Unavailable:**
-```
+
+```text
 EMERGENCY ALERT: possible vehicle impact.
 Location: GPS unavailable (no fix)
 Please check the vehicle/occupant.
@@ -379,6 +388,7 @@ graph TB
 | Runtime config | USB Serial + NVS | Line-based console commands | `pollSerialConsole()` / `loadConfig()` | Implemented (firmware/design) |
 
 #### Push-button cancellation (code excerpt)
+
 ```cpp
 bool buttonPressedEvent() {
   static bool lastRaw = false;      // true = pressed (LOW)
@@ -398,6 +408,7 @@ bool buttonPressedEvent() {
 ```
 
 #### VC-02 voice adapter (code excerpt)
+
 ```cpp
 void initVoiceModule() {
   voiceSerial.begin(VOICE_BAUD, SERIAL_8N1, VOICE_UART_RX_PIN, VOICE_UART_TX_PIN);
@@ -439,6 +450,7 @@ uint8_t readVoiceCommand() {
   return 0;
 }
 ```
+
 UART1 is initialized at boot with no presence probe (UART cannot be probed); an
 absent, powered-off, or muted module sends no frames and the push button remains
 the guaranteed cancel input. `flushVoiceInput()` is called on entry to
@@ -449,6 +461,7 @@ commands, and bad checksums are ignored, with resynchronization on the next
 `0x5A`.
 
 #### Battery monitor (code excerpt)
+
 ```cpp
 void sampleBatteryVoltage() {
   uint32_t sumMv = 0;
@@ -458,17 +471,20 @@ void sampleBatteryVoltage() {
   batteryVoltage = ((float)sumMv / 8.0f) * BATTERY_DIVIDER_RATIO / 1000.0f;
 }
 ```
+
 Low-battery log below `BATTERY_WARN_MV` (3600 mV), at most once per 60 s.
 Initial voltage is logged at boot (`[BAT] Pack voltage: x.xx V`).
 
 #### Runtime serial console (code excerpt)
-```
+
+```text
 HELP
 STATUS
 SETPHONE +63XXXXXXXXXX
 CLEARPHONE
 SETTHRESH 2.5
 ```
+
 Phone validation: leading `+`, 8–15 digits (length 9–16). Threshold validation:
 0.5–12.0 g. Values persist in NVS namespace `vidcfg` (`phone`, `thresh`) using
 `Preferences`. Phone is masked in all serial output.
@@ -485,6 +501,7 @@ Phone validation: leading `+`, 8–15 digits (length 9–16). Threshold validati
 5. No third-party libraries required (Wire, HardwareSerial, and Preferences are core libraries)
 
 **PlatformIO:**
+
 ```ini
 [env:esp32dev]
 platform = espressif32

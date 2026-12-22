@@ -1,4 +1,5 @@
 # Testing & Validation
+
 ## IoT-Based Vehicle Impact Detection System
 
 ---
@@ -76,6 +77,7 @@ flowchart TD
 ### 9.3 Module Tests
 
 #### ESP32 Module Test
+
 ```mermaid
 flowchart LR
     UPLOAD["Upload blink sketch"] --> GREEN["Green LED blinks?"]
@@ -95,6 +97,7 @@ flowchart LR
 - Serial monitor prints → OK
 
 #### MPU6050 Module Test
+
 ```mermaid
 flowchart LR
     SCAN["I²C Scanner"] --> WHO["WHO_AM_I = 0x68?"]
@@ -115,6 +118,7 @@ flowchart LR
 - At rest, one axis reads ~1g (gravity)
 
 #### SIM808 GSM Module Test
+
 ```mermaid
 flowchart LR
     AT["AT → OK"] --> CPIN["AT+CPIN? → READY"]
@@ -127,6 +131,7 @@ flowchart LR
 - `AT+CSQ` → signal strength
 
 #### SIM808 SMS Test
+
 ```mermaid
 flowchart LR
     CMGF["AT+CMGF=1"] --> CMGS["AT+CMGS='+your_number'"]
@@ -142,6 +147,7 @@ flowchart LR
 - Check phone for "Test" SMS
 
 #### SIM808 GPS Module Test
+
 ```mermaid
 flowchart LR
     PWR["AT+CGNSPWR=1"] --> WAIT["Wait 30s cold start"]
@@ -310,7 +316,7 @@ All rows are **`NOT TESTED`** until executed on hardware.
 |--------|-----------|-------|-----------------|---------------|-----------|
 | P1 | Push-button cancel during window | Trigger impact; wait ~2 s; press SW2 once | Serial `[CONFIRMATION] Cancelled by push button`; red LED/buzzer stop; green LED ON; no SMS; no GPS/SMS AT traffic | NOT TESTED | ☐ |
 | P2 | Button debounce / bounce rejection | Trigger impact; apply brief contact bounce (< 50 ms) on GPIO4; then stable press | Bounce alone does not cancel; stable ≥ 50 ms press cancels once | NOT TESTED | ☐ |
-| P3 | VC-02 voice cancel during window | Flash EN/custom firmware; configure wake word + cancel keyword (cmd `0x01`); trigger impact; say wake word then cancel keyword during countdown | Serial `[CONFIRMATION] Cancelled by voice command`; red LED/buzzer off; green LED ON; returns to monitoring; no SMS; no GPS/SMS AT traffic | NOT TESTED | ☐ | Also confirm wake word alone does NOT cancel; a keyword spoken before the window does NOT cancel (flushed); `STATUS` shows UART config |
+| P3 | VC-02 voice cancel during window | Flash EN/custom firmware; configure wake word + cancel keyword (cmd `0x01`); trigger impact; say wake word then cancel keyword during countdown | Serial `[CONFIRMATION] Cancelled by voice command`; red LED/buzzer off; green LED ON; returns to monitoring; no SMS; no GPS/SMS AT traffic. Also confirm wake word alone does NOT cancel; a keyword spoken before the window does NOT cancel (flushed); `STATUS` shows UART config | NOT TESTED | ☐ |
 | P4 | VC-02 absent/off at boot (fail-safe) | Boot with VC-02 disconnected or unpowered; verify boot log; trigger impact and cancel with SW2; separately let one alert time out with no VC-02 | UART-ready boot log (no presence probe / no absence warning); reaches MONITORING; button cancel works; timeout path still sends SMS; no crash/false cancel | NOT TESTED | ☐ |
 | P5 | Battery voltage accuracy | Measure pack at battery rails with multimeter; read boot `[BAT]` and `STATUS` | Reading follows pack/2 divider within recorded tolerance; log both values | NOT TESTED | ☐ |
 | P6 | Low-battery warning | Use bench supply, lower from 3.7 V to 3.5 V while running | No warning at 3.7 V; `[BAT] LOW BATTERY` logged below 3.60 V, repeated at most every 60 s; `STATUS` shows LOW | NOT TESTED | ☐ |

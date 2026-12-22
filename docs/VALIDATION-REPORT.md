@@ -1,4 +1,5 @@
 # Validation Report
+
 ## IoT-Based Vehicle Impact Detection System — Phase 2
 
 **Report date:** 2026-12-22
@@ -53,7 +54,7 @@ only, matching the existing project layout). Final verification extracts the
 
 **Toolchain observed:**
 
-```
+```text
 PlatformIO platform espressif32 @ 7.1.3
 Framework framework-arduinoespressif32 @ 4.20017.260907+sha.dcc1105b
 Toolchain toolchain-xtensa-esp32 @ 8.4.0+2021r2-patch5

@@ -1,4 +1,5 @@
 # Wiring Guide & Pin Assignments
+
 ## IoT-Based Vehicle Impact Detection System
 
 ---

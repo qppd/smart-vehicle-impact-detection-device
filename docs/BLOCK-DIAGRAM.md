@@ -1,4 +1,5 @@
 # Block Diagrams
+
 ## IoT-Based Vehicle Impact Detection System
 
 ---

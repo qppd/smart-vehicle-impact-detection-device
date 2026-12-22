@@ -1,4 +1,5 @@
 # SETUP.md
+
 ## IoT-Based Vehicle Impact Detection System
 
 ---
@@ -72,7 +73,7 @@ These are not part of Phase 2 and remain future-enhancement ideas only.
 
 ### 1.6 Core System Flow
 
-```
+```text
 POWER ON
   ↓
 SYSTEM INITIALIZATION
@@ -227,20 +228,23 @@ Required considerations:
 ### 1.14 Hardware Assembly (from 13_HARDWARE_ASSEMBLY.md)
 
 #### Step 1: Prepare Li-Po Battery Pack
+
 1. Verify both batteries are 3.7V nominal and voltage-matched (<0.1V diff).
 2. Place batteries side-by-side with terminals aligned.
-3. **Parallel connection:** 
+3. **Parallel connection:**
    - Connect both positive terminals together with a short wire (red).
    - Connect both negative terminals together with a short wire (black).
 4. Insulate connections with heat shrink or electrical tape.
 5. Label the pack: BAT+ (red), BAT- (black).
 
 #### Step 2: Install Main Power Switch
+
 1. Connect the pack **BAT+** lead to one terminal of the rocker switch (18 AWG red).
 2. The second switch terminal becomes the **switched rail** that feeds TP4056 B+ and SIM808 BAT+ (Step 3/6).
 3. Verify the switch opens and closes the circuit with a multimeter.
 
 #### Step 3: Connect TP4056 and Boost Converter Input
+
 1. Connect the **switched rail** to **TP4056 B+** (red wire).
 2. Connect pack **BAT−** to **TP4056 B−** (black wire).
 3. Connect **TP4056 OUT+ → Boost VIN+** and **TP4056 OUT− → Boost VIN−** (18–20 AWG) — the boost runs from the charger board's protected output, exactly as in the circuit file.
@@ -249,6 +253,7 @@ Required considerations:
 > **Note (as-built):** because TP4056 B+ sits after the switch, **charging only works with the main switch ON.** *Optional improvement:* move the TP4056 B+ lead to the battery side (before SW1) to allow charging with the switch off.
 
 #### Step 4: Set Boost Converter Output Voltage
+
 1. **Do not connect to ESP32 or VC-02 yet.**
 2. Power on the system (close switch).
 3. Measure boost converter output with multimeter.
@@ -261,11 +266,13 @@ Required considerations:
 5. Power off before proceeding.
 
 #### Step 5: Connect ESP32 Power
+
 1. Connect boost converter VOUT to ESP32 VIN (red wire).
 2. Connect boost converter GND to ESP32 GND (black wire).
 3. Verify 5.0V at ESP32 VIN with multimeter.
 
 #### Step 6: Power SIM808 from the Switched Rail
+
 1. Connect the **switched rail (after switch)** to SIM808 BAT+ (red wire).
 2. Connect pack **BAT−** to SIM808 BAT− (black wire).
    - *As built (matches the circuit file):* SIM808 is downstream of the main switch, so it powers off with the device — no standby drain, no GSM activity while stored.
@@ -275,12 +282,14 @@ Required considerations:
    - This suppresses voltage droop during 2A TX bursts
 
 #### Step 7: Verify TP4056 Charging
+
 1. With the main switch **ON** and USB-C plugged into the TP4056, verify the charging LED behaviour (charging → full).
 2. Measure pack voltage while charging: should climb toward 4.2V.
 3. If the charger shows no activity: check USB-C cable (charge-only cables exist), B+/B− polarity, and that the switch is ON.
 4. **In-vehicle charging:** use the **HBK Travel car charger — `C103 TYPE-C` variant (BOM item 20)**: plug the charger into the vehicle accessory (cigarette-lighter) socket, then its **5V USB Type-C output → USB-C cable → TP4056 Type-C port**. Confirm 5V at the TP4056 input before relying on it; an ignition-switched socket only powers while the vehicle is on.
 
 #### Step 8: MPU6050 Wiring
+
 1. Connect MPU6050 VCC to ESP32 3.3V (red wire).
 2. Connect MPU6050 GND to ESP32 GND (black wire).
 3. Connect MPU6050 SDA to ESP32 GPIO21 (yellow wire).
@@ -288,14 +297,16 @@ Required considerations:
 5. Add 4.7kΩ pull-up resistors from SDA to 3.3V and SCL to 3.3V **only if your MPU6050 breakout does not already have them** (most GY-521-style boards do — see WIRING.md 6.2).
 
 #### Step 9: SIM808 UART Wiring
+
 1. Connect SIM808 TXD to ESP32 GPIO16 (green wire).
 2. Connect SIM808 RXD to ESP32 GPIO17 (green wire).
 3. Connect SIM808 GND to ESP32 GND (black wire).
-4. **Set SIM808 UART logic level to 3.3V:** 
+4. **Set SIM808 UART logic level to 3.3V:**
    - Check SIM808 board for VMCU setting (jumper or resistor).
    - Adjust to output 3.3V logic.
 
 #### Step 10: LED and Buzzer Wiring
+
 1. **Green LED:**
    - SIG to ESP32 GPIO18 (green wire)
    - VCC to ESP32 3.3V (red wire)
@@ -311,6 +322,7 @@ Required considerations:
    - *Note:* Some buzzers are powered directly from the signal pin.
 
 #### Step 11: Common Ground Verification
+
 1. With power off, measure resistance between:
    - Battery negative
    - ESP32 GND
@@ -321,12 +333,14 @@ Required considerations:
 2. All should read <0.1Ω (continuity).
 
 #### Step 12: Neat and Secure Wiring
+
 1. Trim excess wire.
 2. Use zip ties or adhesive mounts to secure wires.
 3. Route wires away from moving parts and heat sources.
 4. Label critical connections if helpful.
 
 #### Step 13: Cancel Push Button (Phase 2)
+
 1. Wire SW2 terminal 1 to **ESP32 GPIO4** (22 AWG yellow).
 2. Wire SW2 terminal 2 to **ESP32 GND** (22 AWG black).
 3. Optional: solder a **100 nF** ceramic capacitor across SW2 terminals for
@@ -335,6 +349,7 @@ Required considerations:
 5. Mount SW2 in the 8 mm front-panel hole labeled "CANCEL" (see §14.17).
 
 #### Step 14: Ai-Thinker VC-02-Kit Voice Module — UART1 + 5 V (Phase 2)
+
 1. **Connect kit audio:** the Shopee kit includes a **microphone** and 8 Ω 2 W
    **speaker** (plug-and-play to the VC-02 board). Plug the microphone into
    MIC+/MIC− (required). Plug the speaker into SPK+/SPK− only if spoken reply
@@ -379,6 +394,7 @@ Required considerations:
    accessible for future voice-firmware updates.
 
 #### Step 15: Battery Monitor Divider (Phase 2)
+
 1. Connect **R1 (100 kΩ, 1%)** from the **switched rail** (SW1 output / SIM808
    BAT+ node — after the switch) to a junction on **ESP32 GPIO34**.
 2. Connect **R2 (100 kΩ, 1%)** from the GPIO34 junction to **ESP32 GND**.
@@ -424,7 +440,7 @@ Required considerations:
 
 #### 14.3 Recommended Layout (Top-Down View)
 
-```
+```text
 ┌─────────────────────────────────────────────────────────────────┐
 │                    ENCLOSURE (160×160)                          │
 │  ┌─────────────────────────────────────────────────────────┐   │
@@ -566,7 +582,7 @@ device port is enough.
 
 #### 14.12 Cable Routing
 
-```
+```text
 Power cables (18-20 AWG): Thick, short, along walls
 Signal cables (22-28 AWG): Bundled, away from power
 Antenna cables: Separate, straight, no loops
@@ -726,6 +742,7 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 **Duration:** ~5-10 minutes
 
 ##### 1. Power-On & Initialization (1 min)
+
 - Ensure the pack is charged and the EMS number is configured (`STATUS` over USB serial)
 - Close main power switch
 - Show serial monitor: BOOT → SELF_TEST → MONITORING, plus Phase 2 boot lines
@@ -735,6 +752,7 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 - Green LED ON, Red LED OFF, buzzer silent
 
 ##### 2. Normal Monitoring (30 sec)
+
 - Device at rest on table
 - Serial shows acceleration magnitude ~1.0g
 - Dynamic magnitude ~0.0g
@@ -743,6 +761,7 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
   UART configuration (no presence probe), GPS fix
 
 ##### 3. Impact Detection (1 min)
+
 - Tap/shake device firmly (simulate impact)
 - Red LED turns ON immediately
 - Buzzer emits warning beep
@@ -750,6 +769,7 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
 - State: IMPACT_DETECTED → CONFIRMATION_WINDOW
 
 ##### 4. 15-Second Countdown & Cancellation (2 min)
+
 - Red LED flashes every 500ms
 - Buzzer chirps (50 ms) once per second
 - Serial prints `[CONFIRM] 14 s remaining` … down to `0 s remaining`
@@ -764,12 +784,14 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
   `0 s remaining` and proceeds to GPS acquisition
 
 ##### 5. GPS Acquisition (30 sec - 1 min)
+
 - After 15s (when not cancelled), system enters GPS_ACQUISITION
 - Serial shows GPS polling
 - Wait for fix (outdoor recommended)
 - Show latitude/longitude on serial
 
 ##### 6. SMS Emergency Notification (30 sec)
+
 - System enters SMS_SENDING
 - Serial shows AT command sequence
 - Recipient phone receives SMS
@@ -782,17 +804,20 @@ This guide explains what can be demonstrated for the **Chapter 1–3 defense/pro
   (If no fix: `Location: GPS unavailable (no fix)` — message still ≤160 chars)
 
 ##### 7. Emergency State (30 sec)
+
 - System enters EMERGENCY state
 - Periodic emergency beep pattern
 - Red LED ON
 - Cancel inputs are ignored here; only power cycle resets
 
 ##### 8. Runtime Configuration & Battery (30 sec, optional)
+
 - Type `STATUS` → shows battery voltage and masked phone
 - Type `SETTHRESH 2.5` → `[CFG] Impact threshold saved: 2.50 g`
 - Reboot to show NVS persistence (do not expose actual phone number on screen)
 
 ##### 9. Reset Demonstration (30 sec)
+
 - Power cycle (switch OFF then ON)
 - System returns to MONITORING
 - Green LED ON, Red LED OFF

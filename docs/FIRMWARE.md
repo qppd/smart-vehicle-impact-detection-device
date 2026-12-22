@@ -1,4 +1,5 @@
 # Firmware Implementation
+
 ## IoT-Based Vehicle Impact Detection System
 
 ---
@@ -1255,6 +1256,7 @@ void beepPattern(int pattern) {
 ### 8.4 Phase 2 Implementation Notes & Customization Points
 
 #### Cancellation
+
 Both cancel inputs are checked in `handleConfirmationWindow()` before the LED/
 buzzer flash and countdown checks. `cancelAlert()` sets `lastImpactTime = millis()`
 and clears the persistence counter before `setState(STATE_MONITORING)`, so
@@ -1264,6 +1266,7 @@ possible during GPS/SMS/EMERGENCY. Entering `STATE_CONFIRMATION_WINDOW` calls
 `flushVoiceInput()` to discard any VC-02 bytes received before the window.
 
 #### Serial console protocol
+
 - Fixed 115200 baud on USB `Serial` (UART0), line-based, `\n` terminated;
   `\r` is ignored; command is case-insensitive (`SETPHONE` == `setphone`)
 - Buffer length 64 characters; overlong lines are truncated (a newline ends them)
@@ -1278,12 +1281,14 @@ possible during GPS/SMS/EMERGENCY. Entering `STATE_CONFIRMATION_WINDOW` calls
 | `SETTHRESH 2.5` | parseable float, 0.5 ≤ g ≤ 12.0 | NVS key `thresh` |
 
 #### NVS storage
+
 `Preferences` namespace `vidcfg`. On boot `loadConfig()` reads `phone` (default
 `EMS_PHONE_NUMBER`, empty by default) and `thresh` (default `IMPACT_THRESHOLD_G`
 = 2.5 g). Values out of range revert to defaults. NVS is not erased by a normal
 sketch upload, so saved settings survive reflashing unless the flash is erased.
 
 #### Voice module adapter (VC-02 UART1)
+
 Datasheet: [VC-02 Specification V1.0.2](https://aithinker-static.oss-cn-shenzhen.aliyuncs.com/docs/Public%20Document%20Center/VoiceModule/vc/Specification/VC-02_V1.0.2%20Specification-20260421.pdf)
 and [VC-02-Kit Specification V1.0.0](https://aithinker-static.oss-cn-shenzhen.aliyuncs.com/docs/Public%20Document%20Center/VoiceModule/vc/Specification/VC-02-Kit_V1.0.0%20Specification-20220317.pdf).
 
@@ -1360,6 +1365,7 @@ uint8_t readVoiceCommand() {
   speaker).
 
 #### Battery monitor calibration
+
 GPIO34 reads `ADC_mV = pack_mV / 2` through the 100 kΩ/100 kΩ divider plus
 100 nF filter. `sampleBatteryVoltage()` averages 8 calibrated
 `analogReadMilliVolts()` samples and multiplies by `BATTERY_DIVIDER_RATIO`.

@@ -1,4 +1,5 @@
 # IoT-Based Vehicle Impact Detection System
+
 ## Complete Documentation
 
 **Project:** Development of an IoT-Based Vehicle Impact Detection System with GPS Location Tracking and Automated EMS Notification at Taytay, Rizal
@@ -27,7 +28,7 @@
 
 ## Quick Reference: System Flow
 
-```
+```text
 POWER ON → INIT → CHECK MPU6050 → CHECK SIM808 → POWER GPS → NORMAL MONITORING (GREEN LED)
   → MPU6050 loop (+ battery monitor)
     → IMPACT DETECTED → RED LED ON → BUZZER WARNING → 15 s CONFIRMATION WINDOW

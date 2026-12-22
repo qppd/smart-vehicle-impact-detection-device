@@ -1,4 +1,5 @@
 # System Architecture
+
 ## IoT-Based Vehicle Impact Detection System
 
 ---

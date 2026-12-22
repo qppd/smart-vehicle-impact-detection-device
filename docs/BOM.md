@@ -1,4 +1,5 @@
 # Bill of Materials (BOM)
+
 ## IoT-Based Vehicle Impact Detection System
 
 ---
@@ -52,6 +53,7 @@ a link is dead.
 ### 2.2 Detailed Component Specifications
 
 #### ESP32 Development Board (Generic 38-pin Development Board with Terminal Block)
+
 - **Architecture:** ESP32-D0WDQ6 (dual-core) or similar
 - **Flash:** 4 MB typical
 - **USB-to-UART:** CP2102 / CH340 / CH9102 — **TBD: verify actual chip**
@@ -62,6 +64,7 @@ a link is dead.
 - **Strapping warning:** Do not pull GPIO0/2/12/15 high/low at boot
 
 #### MPU6050 (Soldered Breakout)
+
 - **Interface:** I²C (default address 0x68, AD0 low)
 - **Accelerometer:** ±2g / ±4g / ±8g / ±16g (configurable)
 - **Gyroscope:** ±250 / ±500 / ±1000 / ±2000 °/s
@@ -71,6 +74,7 @@ a link is dead.
 - **Mounting:** 4-hole breakout, soldered headers
 
 #### SIM808 Module
+
 - **Power Inputs:**
   - DC044: 5–26V (barrel jack)
   - V_IN: 5–26V (pin header)
@@ -94,12 +98,14 @@ a link is dead.
 - **Current:** Up to 2A peak during TX burst
 
 #### Grove LEDs (Green & Red)
+
 - **Interface:** 4-pin Grove (GND, VCC, NC, SIG)
 - **Logic:** 3.3V / 5V compatible
 - **Current:** ~10-20 mA per LED
 - **Mounting:** Panel-mountable
 
 #### Li-Po Battery (2× 3.7V 2000 mAh)
+
 - **Configuration:** PARALLEL / 1S2P
 - **Nominal voltage:** 3.7V (typical operating point)
 - **Full charge voltage:** 4.2V (per cell)
@@ -114,6 +120,7 @@ a link is dead.
 - **⚠️ Warning:** Do not exceed 4.2V per cell during charging; overcharge causes fire
 
 #### TP4056 USB-C Charger/Protection
+
 - **Input:** 5V USB-C, ~1A charge current
 - **Output:** Battery terminals (B+, B-)
 - **Protection:** Overcharge, over-discharge, over-current, short-circuit
@@ -123,6 +130,7 @@ a link is dead.
 - **Verify on board:** DW01 protection IC, FS8205 MOSFETs, charge current resistor
 
 #### HBK Travel Car Charger (5V source for TP4056 charging)
+
 - **Purpose:** provides the **5V feed into the TP4056 Type-C input** so the 1S2P
   pack can be recharged from the vehicle's accessory (cigarette-lighter) socket
 - **Part / variant:** HBK Travel Car Charger C102/C103 — **order the `C103 TYPE-C`
@@ -146,6 +154,7 @@ a link is dead.
   is parked — unplug when not charging *(NEED USER INPUT)*
 
 #### Boost Converter (XL6009E1 / LM2577-type)
+
 - **Input:** datasheet-dependent — **XL6009E1 is rated 3.6V–36V input** (XLSEMI
   datasheet; some older/duplicate datasheets state 5V–32V). **LM2577: 3.5V–40V**
   (TI). *A Li-Po runs 3.0–4.2V, so operation below ~3.6V is NOT guaranteed*
@@ -161,16 +170,19 @@ a link is dead.
 - **⚠️ MUST measure output before connecting ESP32 or VC-02**
 
 #### Buzzer
+
 - **Type:** Active (built-in oscillator) or Passive (needs PWM) — **TBD: verify**
 - **Voltage:** 3.3V or 5V — **TBD: verify**
 - **Current:** ~10-30 mA
 
 #### Miniature Rocker Switch
+
 - **Rating:** 3A+ @ 250VAC / 6A @ 125VAC (typical)
 - **DC rating:** Verify for 5V/3.7V switching
 - **Mounting:** Panel mount
 
 #### IP65 Enclosure (160×160×90 mm)
+
 - **Material:** ABS
 - **Lid:** Transparent
 - **Sealing:** Gasket + screws
@@ -180,6 +192,7 @@ a link is dead.
 #### Phase 2 Additions
 
 ##### Momentary Push Button (Cancel)
+
 - **Type:** Normally-open momentary tactile / panel-mount push button
 - **Wiring:** One terminal to ESP32 **GPIO4**, other terminal to **GND**;
   firmware enables the internal pull-up (active LOW, idle HIGH)
@@ -189,6 +202,7 @@ a link is dead.
   returns to MONITORING; ignored outside the window
 
 ##### Ai-Thinker VC-02-Kit Offline Voice Recognition Development Board
+
 *Source: [Shopee PH listing](https://shopee.ph/VC-02-Kit-AI-Intelligent-Offline-Voice-Recognition-Control-Module-Development-Board-i.988758167.29405236517)
 (user supplied; variant shown: 150 command entries, Flash 2 MB, **CN**);
 [VC-02 Specification V1.0.2](https://aithinker-static.oss-cn-shenzhen.aliyuncs.com/docs/Public%20Document%20Center/VoiceModule/vc/Specification/VC-02_V1.0.2%20Specification-20260421.pdf);
@@ -254,6 +268,7 @@ a link is dead.
   noise/grounding in vehicle harness.
 
 ##### Battery Monitor Divider
+
 - **R1:** 100 kΩ (¼W, 1% preferred) from switched rail (SW1 output / SIM808 BAT+) to GPIO34
 - **R2:** 100 kΩ from GPIO34 to GND → ratio **2.0** (4.2 V pack → 2.1 V at pin)
 - **C1:** 100 nF from GPIO34 to GND (ADC sample-and-hold filter)

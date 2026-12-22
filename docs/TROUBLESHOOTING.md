@@ -1,4 +1,5 @@
 # Troubleshooting Guide
+
 ## IoT-Based Vehicle Impact Detection System
 
 ---
@@ -9,22 +10,22 @@
 flowchart TD
     NO_POWER["No power at all"] --> CHECK_SWITCH["Check switch continuity"]
     NO_POWER --> CHECK_BAT["Check battery charge"]
-    
+
     ESP_RESET["ESP32 randomly resets"] --> CHECK_UV["Under-voltage?"]
     ESP_RESET --> CHECK_BOOST["Weak boost converter?"]
-    
+
     SIM_RESET["SIM808 resets during TX"] --> CHECK_SAG["Voltage sag? Add bulk cap"]
-    
+
     BOOST_OVER["Boost converter overheats"] --> CHECK_INPUT["Input voltage too low?"]
     BOOST_OVER --> CHECK_LOAD["Overloaded?"]
-    
+
     TP4056["TP4056 not charging"] --> CHECK_CABLE["USB cable (data+power)?"]
     TP4056 --> CHECK_BOARD["Faulty board?"]
     TP4056 --> CHECK_5V["Car charger C103 / socket giving 5V?"]
-    
+
     BAT_DRAIN["Battery drains overnight"] --> CHECK_SHORT["Parasitic drain?"]
     BAT_DRAIN --> CHECK_LEAK["Leakage?"]
-    
+
     BAT_HOT["Battery hot"] --> STOP["Stop use immediately"]
     BAT_HOT --> CHECK_TP4056["Check TP4056"]
 
@@ -54,19 +55,19 @@ flowchart TD
 flowchart TD
     WRONG_ID["WHO_AM_I wrong"] --> CHECK_ADDR["Check address 0x68/0x69"]
     WRONG_ID --> CHECK_WIRING["Check wiring"]
-    
+
     NO_DATA["No data at all"] --> CHECK_PULLUP["Add 4.7kΩ pull-ups"]
     NO_DATA --> CHECK_BUS["Check I²C bus"]
-    
+
     JUMP["Values jump wildly"] --> CHECK_NOISE["Noise/ground loop"]
     JUMP --> CHECK_CABLE["Shorten cables"]
-    
+
     Z_ZERO["Z-axis ~0g"] --> CHECK_TILT["Verify orientation"]
     Z_ZERO --> CHECK_BREAK["Check connections"]
-    
+
     NOT_DETECT["Impact not detected"] --> THRESH_HIGH["Threshold too high"]
     NOT_DETECT --> CALIB["Recalibrate"]
-    
+
     FALSE_POS["False positives"] --> THRESH_LOW["Threshold too low"]
 ```
 
@@ -90,16 +91,16 @@ flowchart TD
     AT_NO["AT returns nothing"] --> CHECK_UART["Check baud rate"]
     AT_NO --> CHECK_VMCU["Check VMCU=3.3V"]
     AT_NO --> CHECK_PWR["Check power"]
-    
+
     AT_ERR["AT returns ERROR"] --> CHECK_CMD["Check command spelling"]
-    
+
     CPIN_NO["+CPIN: NOT INSERTED"] --> RESAT["Remove/reinsert SIM"]
     CPIN_PIN["+CPIN: SIM PIN"] --> DISABLE["Disable SIM PIN"]
-    
+
     CREG["+CREG: 0,2/0,3"] --> WAIT["Wait/move to coverage"]
-    
+
     GPS_NO["GPS no fix"] --> ANT["Check antenna/sky view"]
-    
+
     SMS_NO["SMS not sent"] --> CHECK_NET["Check network/SIM balance"]
     SMS_NO --> CHECK_NUM["Check EMS number configured"]
 ```
@@ -141,17 +142,17 @@ flowchart TD
 flowchart TD
     HANG["System hangs"] --> CHECK_DELAY["Check for delay() in main loop"]
     HANG --> CHECK_WDT["Check watchdog"]
-    
+
     WATCHDOG["Watchdog reset"] --> CHECK_LOOP["Code stuck in infinite loop?"]
-    
+
     BROWNOUT["Brownout reset"] --> CHECK_BAT["Battery too low?"]
-    
+
     INTERMIT["Intermittent reset"] --> CHECK_CONN["Loose connection?"]
     INTERMIT --> CHECK_NOISE["Noise?"]
-    
+
     FLICKER["LEDs flicker randomly"] --> CHECK_GND["Ground loop?"]
     FLICKER --> CHECK_CAP["Add decoupling caps"]
-    
+
     CORRUPT["SIM808 TX corrupt"] --> CHECK_BAUD["Baud rate mismatch?"]
 ```
 
@@ -177,7 +178,7 @@ flowchart TD
 
 When troubleshooting, monitor the serial output (115200 baud):
 
-```
+```text
 === Vehicle Impact Detection System ===
 Phase 2 Firmware v2.1
 [BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)
@@ -197,23 +198,29 @@ Phase 2 Firmware v2.1
 ```
 
 **Cancellation logs:**
-```
+
+```text
 [CONFIRM] 14 s remaining
 ...
 [CONFIRMATION] Cancelled by push button
 [STATE] 2
 ```
+
 or (VC-02 UART1: valid frame `5A 01 00 00 5B`; wake word then cancel keyword):
-```
+
+```text
 [CONFIRMATION] Cancelled by voice command
 ```
+
 or on timeout:
-```
+
+```text
 [CONFIRMATION] Window expired, proceeding to emergency
 ```
 
 **Configuration console examples:**
-```
+
+```text
 HELP
 STATUS
 SETPHONE +639171234567
@@ -310,6 +317,7 @@ flowchart TD
 ### 10.9 Phase 2 Troubleshooting
 
 #### Push button not cancelling
+
 - Confirm SW2 is wired GPIO4 → GND (normally-open); check continuity when pressed
 - Confirm GPIO4 reads ≈3.3 V released and ≈0 V pressed (internal pull-up)
 - Press must be stable for ≥ 50 ms; check serial for `[CONFIRMATION] Cancelled by push button`
@@ -317,11 +325,13 @@ flowchart TD
 - If button is stuck/shorted LOW, entering the window will cancel immediately (F12)
 
 #### Unintended cancellation right when window starts
+
 - SW2 shorted to GND or defective (stuck closed)
 - VC-02 sends a cancel frame (`5A 01 00 00 5B`) continuously or a stale cancel frame was buffered — check cancel keyword configuration and test with a 3.3 V USB-TTL adapter. Firmware flushes UART RX on window entry, so only fresh frames during the countdown should count; verify the v2.1 firmware is flashed (`Phase 2 Firmware v2.1` banner)
 - Noise on long button leads — add 100 nF across SW2, shorten wiring
 
 #### VC-02 voice command not recognized / no voice cancel
+
 - Check boot log for both lines:
   `[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)` and
   `[BOOT] Voice presence is not probed over UART — button cancel always active`.
@@ -334,6 +344,7 @@ flowchart TD
 - An absent/off/muted VC-02 is non-fatal (no UART frames); the push button should still cancel. For a voice test, wait until the 15 s countdown is active; keywords spoken before the window are flushed/ignored.
 
 #### Battery reading wrong / 0 V / always LOW
+
 - Divider must tap **switched rail after SW1**; with switch OFF the reading is 0 V by design
 - Verify R1 = 100 kΩ (rail → GPIO34), R2 = 100 kΩ (GPIO34 → GND), C1 = 100 nF (GPIO34 → GND)
 - Measure GPIO34 vs GND: should equal pack voltage / 2 and never exceed 2.1 V at 4.2 V pack
@@ -341,6 +352,7 @@ flowchart TD
 - Compare boot `[BAT]`/`STATUS` with multimeter; adjust `BATTERY_DIVIDER_RATIO` if resistor tolerance causes a consistent offset
 
 #### Serial configuration commands not working
+
 - Serial Monitor must be **115200 baud** with **Newline** line ending; commands are line-based
 - Banner should read `Phase 2 Firmware v2.1`; reflash if v1.0/v2.0
 - Type `HELP`; command names are case-insensitive but arguments (phone) require `+` and digits only
@@ -349,11 +361,13 @@ flowchart TD
 - If saved values do not persist, check serial `[CFG]` messages and NVS partition; normal application upload preserves NVS
 
 #### SMS skipped / `[SMS] EMS number not configured/invalid`
+
 - Configure recipient with `SETPHONE +63XXXXXXXXXX` and confirm `STATUS` shows `EMS number: +63******....`
 - Alternative: set `EMS_PHONE_NUMBER` default in config.h and reflash
 - Note: with a missing/invalid number the firmware still enters EMERGENCY after GPS; only SMS is skipped (F16)
 
 #### VC-02 UART / 5 V supply issues
+
 - UART has **no boot presence probe**: if the kit is absent, unpowered, or muted, no frames arrive and voice cancel is simply inactive; the push button remains the guaranteed cancel input. A missing VC-02 does not prevent boot or SMS.
 - Measure VC-02 VCC (pin 1 or 10) under load: **4.5–5.3 V**, from the boosted 5 V rail with **>500 mA** available; 100 nF at VCC–GND (add 100–470 µF bulk if leads are long). Do not power from the ESP32 3.3 V pin; check polarity before connecting.
 - Confirm common ground (VC-02 GND pins 5/9/11 ↔ ESP32 GND) and VC-02 TX1 (pin 12) → ESP32 GPIO32; check the GPIO32 solder joint and that no other device drives it. Never connect VC-02 5 V-level `SDA_5V`/`SCL_5V` (pins 19/18) to the ESP32.
