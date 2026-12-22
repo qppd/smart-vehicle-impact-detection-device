@@ -28,7 +28,7 @@
 | 19 | Heat-shrink / Electrical Tape | 1 | — | Insulating the parallel pack joints (SETUP.md Step 1) | (Consumable) |
 | 20 | HBK Travel Car Charger — **C103 USB-C variant** | 1 | 12/24V accessory socket → **5V output on USB Type-C**, dual USB output | **Charging source for the TP4056**: its Type-C output connects directly to the **TP4056 Type-C port**. **Order variant `C103 TYPE-C`** (not C102 / micro-V8 / iOS) | [Lazada - HBK Car Charger C103 USB-C](https://www.lazada.com.ph/products/hbk-travel-car-charger-c102-c103-dual-usb-output-for-andriod-micro-v8-and-type-c-ios-onhand-sale-i4112106562-s133615824176.html) |
 | 21 | Momentary Push Button (SW2, normally-open, panel-mount) | 1 | Active LOW to GND; 8 mm panel hole (verify switch body) | **Phase 2** — cancel during 15 s window (GPIO4, internal pull-up) | (User supplied — no Lazada link captured) |
-| 22 | Ai-Thinker **VC-02-Kit** Offline Voice Recognition Development Board | 1 | US516P6; up to 150 command words / 10 wake words; 2 MB flash; **UART1 115200 8N1, 3.3 V logic**; **5 V (4.5–5.3 V) supply, >500 mA**; CH340C USB; kit size 42.2 × 35.6 mm; listing variant 2 MB **CN** (Chinese factory firmware) | **Phase 2** — offline voice keyword cancellation over UART1 (VC-02 TX1 → ESP32 GPIO32; 5-byte frame `5A <cmd> 00 00 <xor>`; cancel ID `0x01`). Flash English/custom firmware for an English keyword. Microphone needed; 8 Ω 2 W speaker only if spoken prompts are wanted | [Shopee PH - VC-02 Kit (2MB, CN)](https://shopee.ph/VC-02-Kit-AI-Intelligent-Offline-Voice-Recognition-Control-Module-Development-Board-i.988758167.29405236517) |
+| 22 | Ai-Thinker **VC-02-Kit** Offline Voice Recognition Development Board | 1 | US516P6; up to 150 command words / 10 wake words; 2 MB flash; **UART1 115200 8N1, 3.3 V logic**; **5 V (4.5–5.3 V) supply, >500 mA**; CH340C USB; kit size 42.2 × 35.6 mm; listing variant 2 MB **CN** (Chinese factory firmware) | **Phase 2** — offline voice keyword cancellation over UART1 (VC-02 TX1 → ESP32 GPIO32; 5-byte frame `5A <cmd> 00 00 <xor>`; cancel ID `0x01`). Kit includes microphone and 8 Ω 2 W speaker (plug-and-play to the VC-02 board). Flash English/custom firmware for an English keyword. Microphone is required; speaker is only for spoken prompts | [Shopee PH - VC-02 Kit (2MB, CN)](https://shopee.ph/VC-02-Kit-AI-Intelligent-Offline-Voice-Recognition-Control-Module-Development-Board-i.988758167.29405236517) |
 | 23 | Resistor 100 kΩ, 1% ¼W | 2 | R1/R2 battery-monitor divider | **Phase 2** — switched rail → GPIO34, ratio 2.0 (max 2.1 V at pin) | (Standard part) |
 | 24 | Ceramic Capacitor 100 nF (0.1 µF) | 3 | 16 V+ | **Phase 2** — 1× ADC filter at GPIO34 to GND; 1× VC-02 VCC–GND decoupling; 1× optional button debounce across SW2 | (Standard part) |
 
@@ -238,8 +238,9 @@ a link is dead.
   language/firmware set can be active at a time.
 - **Audio:** microphone required on MIC+/MIC− (analog mic input, SNR ≥94 dB;
   recommended mic ~−27 dB); 8 Ω 2 W speaker on SPK+/SPK− only if spoken reply
-  prompts are used. Confirm the Shopee kit includes the microphone (the kit
-  packing list in the datasheet lists 1 board per bag).
+  prompts are used. The Shopee kit includes a microphone and speaker (plug-and-play
+  to the VC-02 board); connect the microphone to MIC+/MIC− (required) and, if
+  wanted, the speaker to SPK+/SPK−.
 - **Recognition:** >98% recognition rate and <100 ms recognition time
   (manufacturer figures, not measured here); wake-up distance up to ~5 m in
   quiet conditions (manufacturer figure; not verified in vehicle noise).
@@ -249,7 +250,7 @@ a link is dead.
   15 s confirmation window are ignored and flushed when the window opens.
 - **⚠️ Verify before build:** flash an EN/custom firmware and confirm the cancel
   keyword outputs `5A 01 00 00 5B` at 115200 8N1; verify 5 V rail >500 mA and
-  ≤5.3 V; confirm kit includes microphone; confirm speaker need; check UART1
+  ≤5.3 V; use the kit-supplied microphone (plug into MIC+/MIC−) and optional kit speaker; check UART1
   noise/grounding in vehicle harness.
 
 ##### Battery Monitor Divider
@@ -279,7 +280,7 @@ a link is dead.
 | Li-Po cell protection | Protected vs bare cells |
 | Grove LED pinout | Signal pin position |
 | Push button (SW2) | Normally-open, tactile action, fits 8 mm panel hole, panel-mount or wired |
-| VC-02-Kit voice module | Received variant 150 commands / 2 MB flash; **flash EN or custom firmware** (CN default recognizes Chinese); cancel keyword outputs `5A 01 00 00 5B` (or matching `VOICE_CMD_CANCEL`) at UART1 115200 8N1; microphone included; 5 V rail >500 mA and ≤5.3 V; speaker 8 Ω 2 W only if voice prompts wanted |
+| VC-02-Kit voice module | Received variant 150 commands / 2 MB flash; **flash EN or custom firmware** (CN default recognizes Chinese); cancel keyword outputs `5A 01 00 00 5B` (or matching `VOICE_CMD_CANCEL`) at UART1 115200 8N1; kit includes microphone and 8 Ω 2 W speaker (plug-and-play); 5 V rail >500 mA and ≤5.3 V; speaker used only if voice prompts wanted |
 | Battery divider | R1/R2 = 100 kΩ (±1%), measure GPIO34 ≤ 2.1 V at 4.2 V pack, reading matches multimeter |
 | 100 nF capacitors | 3×: at GPIO34–GND, at VC-02 VCC–GND, and (optional) across SW2 |
 

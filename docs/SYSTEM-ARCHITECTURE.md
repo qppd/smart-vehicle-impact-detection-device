@@ -22,7 +22,8 @@ Phase 2 additions:
 - Voice cancellation over UART1 using the VC-02-Kit: parses the 5-byte frame
   `5A <cmd> 00 00 <xor>`; cancel keyword = command ID `0x01`; frames outside the
   15 s window are ignored and flushed on window entry. Voice requires a
-  microphone; the `CN` listing needs English/custom firmware for English keywords.
+  microphone (the kit includes a microphone and speaker, plug-and-play); the
+  `CN` listing needs English/custom firmware for English keywords.
 - Battery voltage monitoring on GPIO34 (100 kΩ / 100 kΩ divider, 100 nF filter,
   1 s sampling, low-battery warning below 3.60 V)
 - Runtime configuration over the USB serial console (`HELP`, `STATUS`,

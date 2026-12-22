@@ -1353,11 +1353,11 @@ uint8_t readVoiceCommand() {
   active`); `STATUS` reports the UART configuration, not whether a module is
   physically attached. Confirm operation with `TESTING.md` P3/P4 and the
   `[CONFIRMATION] Cancelled by voice command` log.
-- **Audio:** the module requires a microphone on MIC+/MIC−. An 8 Ω 2 W speaker
-  on SPK+/SPK− is **optional** — only needed if spoken reply prompts are wanted
-  (the alarm uses the separate buzzer, not the VC-02 speaker). Confirm the
-  Shopee kit includes the microphone (the datasheet packing list only lists the
-  board per bag).
+- **Audio:** the Shopee VC-02-Kit includes a microphone and an 8 Ω 2 W speaker,
+  plug-and-play to the VC-02 board. The module requires the microphone on
+  MIC+/MIC−. The speaker on SPK+/SPK− is **optional** — only needed if spoken
+  reply prompts are wanted (the alarm uses the separate buzzer, not the VC-02
+  speaker).
 
 #### Battery monitor calibration
 GPIO34 reads `ADC_mV = pack_mV / 2` through the 100 kΩ/100 kΩ divider plus

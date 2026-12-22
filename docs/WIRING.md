@@ -323,7 +323,7 @@ graph LR
 | V4 | VC-02-Kit **GND (pins 5/9/11)** | ESP32 GND | 22 AWG black | 0V | Common signal/power ground | Required for UART reference |
 | V5 | VC-02-Kit VCC (pin 1 or 10) | GND (short lead at kit) | 100 nF ceramic (item 24) | 5V | Local decoupling | Place close to VCC/GND; add 100–470 µF bulk if power leads are long |
 | — | VC-02 pins 16/17/18/19 (I²C/SDA/SCL incl. 5 V I²C) | — | **Do not connect** | — | Not used | Firmware/design uses UART1 only; **never connect `SDA_5V`/`SCL_5V` to ESP32** |
-| — | VC-02 MIC+/MIC−, SPK+/SPK− | Microphone / optional speaker | per kit | Analog / speaker | Voice input / reply playback | Microphone required; 8 Ω 2 W speaker only if spoken prompts wanted (not used by alert firmware) |
+| — | VC-02 MIC+/MIC−, SPK+/SPK− | Kit-supplied microphone / optional speaker (plug-and-play) | per kit | Analog / speaker | Voice input / reply playback | Microphone required on MIC+/MIC−; 8 Ω 2 W speaker on SPK+/SPK− only if spoken prompts wanted (not used by alert firmware) |
 
 #### Phase 2 — Battery Monitor Divider (GPIO34)
 
@@ -456,7 +456,7 @@ flowchart TD
 - [ ] Note: charging works only with the main switch ON (as-built)
 - [ ] **Phase 2:** SW2 wired GPIO4 → GND (normally open, idle HIGH, press LOW)
 - [ ] **Phase 2:** VC-02 VCC from boosted 5 V (not 3.3 V pin), 100 nF at VCC–GND; TX1 pin 12 → GPIO32; optional GPIO33 → RX1 pin 13; SDA_5V/SCL_5V unconnected
-- [ ] **Phase 2:** VC-02 flashed with EN/custom firmware; cancel keyword confirmed to emit `5A 01 00 00 5B`; microphone fitted
+- [ ] **Phase 2:** VC-02 flashed with EN/custom firmware; cancel keyword confirmed to emit `5A 01 00 00 5B`; kit microphone plugged into MIC+/MIC− (kit includes mic + speaker, plug-and-play)
 - [ ] **Phase 2:** battery divider R1/R2 = 100 kΩ, 100 nF at GPIO34, midpoint ≤ 2.1 V at 4.2 V pack, tap after SW1
 
 ---
@@ -534,9 +534,10 @@ graph LR
   firmware. Flash Ai-Thinker's Standard EN firmware or build custom English
   firmware on the Ai-Thinker voice platform (Linux SDK build →
   `uni_app_release_update.bin` → flash via kit USB with `UniOneUpdateTool.exe`).
-  Not programmable in Arduino IDE; no Tagalog support. Confirm the kit includes a
-  microphone (required on MIC+/MIC−); an 8 Ω 2 W speaker on SPK+/SPK− is
-  optional and only for spoken reply prompts — the alarm uses the separate buzzer.
+  Not programmable in Arduino IDE; no Tagalog support. The kit includes a
+  microphone and 8 Ω 2 W speaker (plug-and-play to the VC-02 board). The
+  microphone on MIC+/MIC− is required; the speaker on SPK+/SPK− is optional and
+  only for spoken reply prompts — the alarm uses the separate buzzer.
 - **Presence/fail-safe:** UART has no boot probe. `initVoiceModule()` logs
   `[BOOT] Voice UART ready: VC-02 on UART1 115200 8N1 (RX GPIO32 / TX GPIO33)`;
   an absent, off, or muted module simply sends no frames. The push button (GPIO4)

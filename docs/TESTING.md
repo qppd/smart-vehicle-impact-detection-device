@@ -202,8 +202,9 @@ flowchart LR
   and `[BOOT] Voice presence is not probed over UART — button cancel always
   active`; `STATUS` shows UART configuration, not presence. An absent/off/muted
   module simply sends no frames.
-- **Audio:** microphone required on MIC+/MIC−; confirm the kit includes it.
-  8 Ω 2 W speaker on SPK+/SPK− only for spoken prompts (not used by the alert).
+- **Audio:** the kit includes a microphone and 8 Ω 2 W speaker (plug-and-play to
+  the VC-02 board). Microphone required on MIC+/MIC−; speaker on SPK+/SPK− only
+  for spoken prompts (not used by the alert).
   Recognition rate in vehicle noise is manufacturer-claimed (>98%/<100 ms) and
   **not verified here** — test with engine/road noise and keep the mic away from
   the buzzer/boost converter.

@@ -37,7 +37,7 @@ Develop an IoT-based vehicle impact/collision detection device installed inside 
 |---------|--------|-------|
 | Push-button cancellation | **Implemented** | SW2 on GPIO4 to GND, internal pull-up, 50 ms debounce; BOM item 21 |
 | Voice recognition/cancellation | **Implemented** | **Ai-Thinker VC-02-Kit** on **UART1** (GPIO32 RX ← VC-02 TX1 pin 12; GPIO33 TX optional → RX1 pin 13), 115200 8N1, 3.3 V logic; 5 V supply >500 mA; BOM item 22. Listing's `CN` kit needs English/custom firmware; cancel keyword command ID `0x01` (frame `5A 01 00 00 5B`) |
-| Microphone/voice command | **Implemented via VC-02-Kit** | Requires an electret microphone on MIC+/MIC− — **confirm the Shopee kit includes the microphone**; 8 Ω 2 W speaker only if spoken reply prompts are wanted (not used by the alarm) |
+| Microphone/voice command | **Implemented via VC-02-Kit** | Kit includes a microphone and 8 Ω 2 W speaker (plug-and-play to the VC-02 board); microphone on MIC+/MIC− is required; speaker on SPK+/SPK− only if spoken reply prompts are wanted (not used by the alarm) |
 | Battery voltage monitoring | **Implemented** | 100 kΩ / 100 kΩ divider + 100 nF on switched rail → GPIO34 ADC1_CH6; BOM items 23–24 |
 | Runtime SMS/threshold configuration | **Implemented** | USB serial console + ESP32 NVS (`Preferences`, namespace `vidcfg`) |
 
@@ -134,8 +134,9 @@ The 15-second confirmation window accepts either of two cancellation inputs:
      power from the ESP32 3.3 V pin or connect the 5 V-level I²C pins.
    - **Firmware/language:** the Shopee `CN` variant ships with Chinese factory
      firmware; flash Ai-Thinker's Standard EN or custom English firmware via the
-     voice platform/update tool (not Arduino IDE). Microphone required; 8 Ω 2 W
-     speaker only for spoken reply prompts.
+     voice platform/update tool (not Arduino IDE). The kit includes a microphone
+     and speaker (plug-and-play to the VC-02 board); microphone required on
+     MIC+/MIC−; speaker only for spoken reply prompts.
    - **Fail-safe:** UART cannot be probed at boot. If the module is absent, off,
      or muted it sends no bytes, and the button still cancels. Stale bytes are
      flushed when the window opens; malformed frames are discarded.
@@ -334,10 +335,10 @@ Required considerations:
 5. Mount SW2 in the 8 mm front-panel hole labeled "CANCEL" (see §14.17).
 
 #### Step 14: Ai-Thinker VC-02-Kit Voice Module — UART1 + 5 V (Phase 2)
-1. **Confirm kit contents:** VC-02-Kit board, **microphone** (required on
-   MIC+/MIC−), and 8 Ω 2 W speaker on SPK+/SPK− only if spoken reply prompts are
-   wanted. The datasheet packing list shows only the board per bag — confirm the
-   Shopee listing includes a microphone; source one if not.
+1. **Connect kit audio:** the Shopee kit includes a **microphone** and 8 Ω 2 W
+   **speaker** (plug-and-play to the VC-02 board). Plug the microphone into
+   MIC+/MIC− (required). Plug the speaker into SPK+/SPK− only if spoken reply
+   prompts are wanted (not used by the alarm).
 2. **Flash the voice firmware before final mounting.** The listing's `CN`
    variant ships with Chinese factory firmware. Flash Ai-Thinker's Standard EN
    firmware or build custom English firmware on the Ai-Thinker voice platform
@@ -635,9 +636,10 @@ Reserve/plan space for the implemented Phase 2 hardware:
   sealed behind solid plastic) so voice commands are picked up; keep the
   microphone separated from the buzzer and boost converter and keep the kit USB
   port accessible for firmware updates
-- **VC-02 microphone/speaker:** microphone required (usually a small electret on
-  a short lead — mount at the front-panel acoustic opening); 8 Ω 2 W speaker is
-  optional and only for spoken reply prompts (not part of the alarm)
+- **VC-02 microphone/speaker:** kit-supplied microphone and 8 Ω 2 W speaker are
+  plug-and-play to the VC-02 board. Mount the microphone at the front-panel
+  acoustic opening; the speaker is optional and only for spoken reply prompts
+  (not part of the alarm)
 - **Battery divider:** 2× 100 kΩ resistors + 100 nF capacitor on a small perfboard
   near ESP32 GPIO34/GND; keep leads short and away from antenna cables
 - **Optional hardware debounce capacitor:** 100 nF across SW2 terminals
@@ -940,7 +942,7 @@ in TESTING.md before it is presented as working.
 | H15 | Dupont Wire Kit | ☐ | Prototyping |
 | H16 | TNT SIM Card (registered) | ☐ | Balance + coverage |
 | H17 | Cancel Push Button SW2 (Phase 2) | ☐ | Normally-open, 8 mm panel hole |
-| H18 | Ai-Thinker VC-02-Kit voice module + microphone (Phase 2) | ☐ | 5 V supply >500mA; UART1 3.3 V logic; EN/custom firmware; cancel frame `5A 01 00 00 5B`; confirm mic included |
+| H18 | Ai-Thinker VC-02-Kit voice module + microphone (Phase 2) | ☐ | 5 V supply >500mA; UART1 3.3 V logic; EN/custom firmware; cancel frame `5A 01 00 00 5B`; kit mic + speaker included (plug-and-play) |
 | H19 | 100 kΩ 1% Resistors ×2 (Phase 2) | ☐ | Battery divider R1/R2 |
 | H20 | 100 nF Ceramic Capacitors ×3 (Phase 2) | ☐ | ADC filter C1 + optional SW2 debounce + VC-02 VCC–GND decoupling |
 
